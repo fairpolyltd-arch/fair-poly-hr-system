@@ -146,8 +146,9 @@ function syncJoiningDate(isoVal) {
 // Tab navigation
 function switchTab(index) {
     currentTabIndex = index;
-    document.querySelectorAll('.doc-item').forEach((btn, idx) => {
-        btn.classList.toggle('active', idx === index);
+    document.querySelectorAll('.doc-item').forEach((btn) => {
+        const onclickAttr = btn.getAttribute('onclick') || '';
+        btn.classList.toggle('active', onclickAttr === `switchTab(${index})`);
     });
     document.querySelectorAll('.tab-pane').forEach((pane) => {
         pane.classList.remove('active');
@@ -167,7 +168,7 @@ function switchTab(index) {
     const btnSalary = document.getElementById('btnTopSalary');
     const btnDaily = document.getElementById('btnTopDaily');
     if (btnPersonal && btnSalary && btnDaily) {
-        btnPersonal.classList.toggle('active', index < 14);
+        btnPersonal.classList.toggle('active', index < 14 || index === 16);
         btnSalary.classList.toggle('active', index === 14);
         btnDaily.classList.toggle('active', index === 15);
     }
@@ -198,7 +199,7 @@ function switchTab(index) {
         } else if (index === 15) {
             mobileDocName.textContent = 'দৈনিক হাজিরা ও লাইভ পাঞ্চ';
         } else {
-            const activeDoc = document.querySelector(`.doc-menu .doc-item:nth-child(${index + 1}) .doc-name`);
+            const activeDoc = document.querySelector('.doc-menu .doc-item.active .doc-name');
             if (activeDoc) {
                 mobileDocName.textContent = activeDoc.textContent.trim();
             }
@@ -239,7 +240,7 @@ function closeMobileSidebar() {
 function switchMainModule(moduleName) {
     if (moduleName === 'personal') {
         // If coming from salary or daily, restore master entry or last active personal tab
-        let target = (currentTabIndex < 14) ? currentTabIndex : 0;
+        let target = (currentTabIndex < 14 || currentTabIndex === 16) ? currentTabIndex : 0;
         switchTab(target);
     } else if (moduleName === 'salary') {
         switchTab(14);
@@ -1261,6 +1262,132 @@ function updateAllDocumentsFromForm() {
     if (qrImg) {
         qrImg.src = `/api/qrcode?text=${encodeURIComponent(qrDataText)}`;
     }
+
+    updateConfirmationLetter();
+}
+
+// ---------------------------------------------------------------------
+// CONFIRMATION LETTER (৩ মাস / ৬ মাস শিক্ষানবিশ হইতে স্থায়ীকরণ পত্র)
+// ---------------------------------------------------------------------
+function parseJoiningDateForConfirmation(raw) {
+    if (!raw) return null;
+    const en = toEnNum(String(raw)).trim();
+    const parts = en.split(/[.\/\-]/).map(p => parseInt(p, 10));
+    if (parts.length !== 3 || parts.some(isNaN)) return null;
+    let d, m, y;
+    if (parts[0] > 1900) {
+        y = parts[0]; m = parts[1]; d = parts[2];
+    } else {
+        d = parts[0]; m = parts[1]; y = parts[2];
+        if (y < 100) y += 2000;
+    }
+    const dt = new Date(y, m - 1, d);
+    return isNaN(dt.getTime()) ? null : dt;
+}
+
+function updateConfirmationLetter() {
+    const opt3 = document.getElementById('confOpt3M');
+    const opt6 = document.getElementById('confOpt6M');
+    const months = (opt3 && opt3.checked) ? 3 : 6;
+
+    // Highlight active radio label border
+    if (opt3 && opt3.parentElement) {
+        opt3.parentElement.style.borderColor = (months === 3) ? '#2563eb' : '#cbd5e1';
+        opt3.parentElement.style.color = (months === 3) ? '#1e40af' : '#0f172a';
+        opt3.parentElement.style.background = (months === 3) ? '#eff6ff' : '#ffffff';
+    }
+    if (opt6 && opt6.parentElement) {
+        opt6.parentElement.style.borderColor = (months === 6) ? '#2563eb' : '#cbd5e1';
+        opt6.parentElement.style.color = (months === 6) ? '#1e40af' : '#0f172a';
+        opt6.parentElement.style.background = (months === 6) ? '#eff6ff' : '#ffffff';
+    }
+
+    const durationEl = document.getElementById('confDurationText');
+    if (durationEl) {
+        durationEl.textContent = (months === 3) ? '৩ মাস' : '৬ মাস';
+    }
+
+    const bnMonths = [
+        'জানুয়ারী', 'ফেব্রুয়ারী', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+        'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'
+    ];
+
+    const joinRaw = (document.getElementById('joining_date_en')?.value || document.getElementById('joining_date_bn')?.value || '').trim();
+    const joinDt = parseJoiningDateForConfirmation(joinRaw);
+
+    let issueStr = getTodayBn();
+    let effStr = getTodayBn();
+    let effMonthStr = bnMonths[new Date().getMonth()];
+
+    if (joinDt) {
+        const effDt = new Date(joinDt.getFullYear(), joinDt.getMonth() + months, joinDt.getDate());
+        const issueDt = new Date(effDt.getTime() - 86400000);
+        const fmtBn = (dt) => {
+            const dd = String(dt.getDate()).padStart(2, '0');
+            const mm = String(dt.getMonth() + 1).padStart(2, '0');
+            const yyyy = dt.getFullYear();
+            return toBnNum(`${dd}/${mm}/${yyyy}`);
+        };
+        issueStr = fmtBn(issueDt);
+        effStr = fmtBn(effDt);
+        effMonthStr = bnMonths[effDt.getMonth()];
+    }
+
+    const issueInput = document.getElementById('confIssueDateInput');
+    const effInput = document.getElementById('confEffectiveDateInput');
+    const monthInput = document.getElementById('confEffectiveMonthInput');
+    if (issueInput) issueInput.value = issueStr;
+    if (effInput) effInput.value = effStr;
+    if (monthInput) monthInput.value = effMonthStr;
+
+    syncConfirmationCustomFields();
+
+    // Salary structure for confirmation letter
+    let grade = document.getElementById('grade')?.value || '৪';
+    let gross = parseFloat(document.getElementById('gross_salary')?.value) || 12500;
+
+    // If employee is currently Trainee (9875), confirmation upgrades to Grade 4 permanent scale (12,500)
+    if (grade === 'ট্রেনি' || gross <= 9875) {
+        grade = '৪';
+        gross = 12500;
+    }
+
+    const medical = 750;
+    const conveyance = 450;
+    const food = 1250;
+    const allowances = medical + conveyance + food;
+    let basic = Math.round((gross - allowances) / 1.5);
+    let houseRent = Math.round(basic * 0.5);
+    const sum = basic + houseRent + allowances;
+    if (sum !== gross) {
+        houseRent += (gross - sum);
+    }
+
+    const setEl = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    };
+    setEl('confGrade', toBnNum(grade));
+    setEl('confBasic', toBnNum(basic));
+    setEl('confHouseRent', toBnNum(houseRent));
+    setEl('confMedical', toBnNum(medical));
+    setEl('confConveyance', toBnNum(conveyance));
+    setEl('confFood', toBnNum(food));
+    setEl('confGross', toBnNum(gross));
+}
+
+function syncConfirmationCustomFields() {
+    const issueVal = document.getElementById('confIssueDateInput')?.value || '';
+    const effVal = document.getElementById('confEffectiveDateInput')?.value || '';
+    const monthVal = document.getElementById('confEffectiveMonthInput')?.value || '';
+
+    const elLetterDate = document.getElementById('confLetterDate');
+    const elEffDate = document.getElementById('confEffectiveDateText');
+    const elEffMonth = document.getElementById('confEffectiveMonthText');
+
+    if (elLetterDate) elLetterDate.textContent = issueVal;
+    if (elEffDate) elEffDate.textContent = effVal;
+    if (elEffMonth) elEffMonth.textContent = monthVal;
 }
 
 function setAll(cls, text) {

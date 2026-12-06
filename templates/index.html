@@ -165,6 +165,10 @@
                     <span class="doc-num">১৪</span>
                     <span class="doc-name">চূড়ান্ত হিসাব (Final Settlement)</span>
                 </button>
+                <button class="doc-item" onclick="switchTab(16)" id="sideBtnConfirmation">
+                    <span class="doc-num">১৫</span>
+                    <span class="doc-name">স্থায়ীকরণ পত্র (Confirmation Letter)</span>
+                </button>
                     <div class="sidebar-title mt-15" style="margin-top:16px; padding-top:12px; border-top:1px dashed #cbd5e1;">ম্যানেজমেন্ট রিপোর্ট</div>
                 <button type="button" class="doc-item doc-item-highlight" onclick="switchMainModule('salary')" id="sideBtnSalary">
                     <span class="doc-num" style="background:#2563eb; color:white;">📊</span>
@@ -1890,6 +1894,122 @@
                         </div>
                         <div class="text-right">
                             <div class="sig-line">শ্রমিকের স্বাক্ষর ও টিপসহি</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 16: শিক্ষানবিশ হইতে স্থায়ীকরণ পত্র (CONFIRMATION LETTER - 3 MONTHS / 6 MONTHS) -->
+            <div id="tab-16" class="tab-pane printable-page">
+                <div style="width:100%; max-width:210mm; margin:0 auto;">
+                    <!-- CONTROL BAR (HIDDEN IN PRINT) -->
+                    <div class="no-print card-box" style="margin-bottom:16px; padding:14px 18px; background:#f8fafc; border:1px solid #cbd5e1;">
+                        <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between;">
+                            <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+                                <span style="font-weight:700; color:#0f172a; font-size:13.5px;">⏱️ শিক্ষানবিশ মেয়াদঃ</span>
+                                <div style="display:inline-flex; gap:8px; align-items:center;">
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; background:#ffffff; border:1.5px solid #cbd5e1; padding:6px 14px; border-radius:6px; font-weight:600; font-size:13px;">
+                                        <input type="radio" name="confProbationMonths" id="confOpt3M" value="3" onchange="updateConfirmationLetter()">
+                                        <span>৩ মাস (3 Months)</span>
+                                    </label>
+                                    <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; background:#ffffff; border:1.5px solid #2563eb; padding:6px 14px; border-radius:6px; font-weight:600; font-size:13px; color:#1e40af;">
+                                        <input type="radio" name="confProbationMonths" id="confOpt6M" value="6" checked onchange="updateConfirmationLetter()">
+                                        <span>৬ মাস (6 Months)</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <label style="font-size:12.5px; font-weight:600; color:#334155;">তারিখঃ</label>
+                                    <input type="text" id="confIssueDateInput" placeholder="৩০/১০/২০২৫" oninput="syncConfirmationCustomFields()" style="padding:5px 8px; border:1px solid #cbd5e1; border-radius:5px; width:110px; font-size:12.5px;">
+                                </div>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <label style="font-size:12.5px; font-weight:600; color:#334155;">কার্যকর তারিখঃ</label>
+                                    <input type="text" id="confEffectiveDateInput" placeholder="১/১১/২০২৫" oninput="syncConfirmationCustomFields()" style="padding:5px 8px; border:1px solid #cbd5e1; border-radius:5px; width:110px; font-size:12.5px;">
+                                </div>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <label style="font-size:12.5px; font-weight:600; color:#334155;">কার্যকর মাসঃ</label>
+                                    <input type="text" id="confEffectiveMonthInput" placeholder="নভেম্বর" oninput="syncConfirmationCustomFields()" style="padding:5px 8px; border:1px solid #cbd5e1; border-radius:5px; width:100px; font-size:12.5px;">
+                                </div>
+                                <button type="button" class="btn btn-sm btn-print" onclick="window.print()" style="padding:6px 14px; font-weight:600;">🖨️ প্রিন্ট</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- A4 PRINTABLE CONFIRMATION LETTER -->
+                    <div class="doc-page a4-page" id="doc-confirmation">
+                        <div class="company-doc-header">
+                            <img class="doc-logo-img printLogoImg" src="/static/img/default_logo.png" alt="Logo">
+                            <div class="doc-company-info">
+                                <h2 class="printFactoryNameBn">ফেয়ার পলি লিঃ</h2>
+                                <h4 class="printFactoryNameEn">FAIR POLY LTD.</h4>
+                                <p class="printFactoryAddress">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                            </div>
+                        </div>
+
+                        <div class="mt-20" style="font-size:14px; line-height:1.8;">
+                            <p style="margin-bottom:14px;"><strong>তারিখঃ</strong> <span id="confLetterDate"></span></p>
+                            <p style="margin:2px 0;"><strong>নামঃ</strong> <strong class="d-name-bn"></strong></p>
+                            <p style="margin:2px 0;"><strong>আই ডি নং-</strong> <strong class="d-id-bn"></strong></p>
+                            <p style="margin:2px 0;"><strong>পদবীঃ</strong> <span class="d-designation-bn"></span></p>
+                            <p style="margin:2px 0;"><strong>সেকশনঃ</strong> <span class="d-section-bn"></span></p>
+                            <p style="margin:2px 0;"><strong>যোগদানের তারিখঃ</strong> <span class="d-joining-bn"></span></p>
+                        </div>
+
+                        <div class="subject-line mt-20">
+                            <strong>বিষয়ঃ শিক্ষানবিশ হইতে স্থায়ীকরণ প্রসঙ্গে।</strong>
+                        </div>
+
+                        <p class="body-para mt-15" style="text-align:justify; line-height:1.8;">
+                            জনাব,<br>
+                            শুভেচ্ছা নিবেন। আপনার অবগতির জন্য জানানো যাচ্ছে যে, <span class="printFactoryNameBn">ফেয়ার পলি লিঃ</span> কর্তৃপক্ষ আপনার <strong id="confDurationText">৬ মাস</strong> শিক্ষানবিশ কাল পর্যবেক্ষণ করে আপনার কাজে সন্তুষ্ট হয়ে আপনাকে আপনার পদে স্থায়ী করার সিদ্ধান্ত নিয়েছেন। আগামী <strong id="confEffectiveDateText"></strong> ইং তারিখ হইতে আপনি একজন স্থায়ী কর্মী হিসাবে সরকার নির্ধারিত মজুরী কাঠামো অনুযায়ী আপনার বেতন বৃদ্ধির সিদ্ধান্ত নিয়েছে। আপনার নতুন বেতন কাঠামো নিম্নরূপ হবে, যাহা <strong id="confEffectiveMonthText"></strong> মাস হতে কার্যকর হবে।
+                        </p>
+
+                        <h4 class="table-caption mt-20" style="margin-bottom:8px;">বর্তমান</h4>
+                        <table class="salary-grid-table">
+                            <thead>
+                                <tr>
+                                    <th>গ্রেড</th>
+                                    <th>মূল বেতন</th>
+                                    <th>বাড়ী ভাড়া</th>
+                                    <th>চিকিৎসা ভাতা</th>
+                                    <th>যাতায়াত ভাতা</th>
+                                    <th>খাদ্য ভাতা</th>
+                                    <th>অন্যান্য ভাতা</th>
+                                    <th class="th-total">বর্তমান মোট মজুরী/বেতন</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><span id="confGrade"></span></td>
+                                    <td><span id="confBasic"></span></td>
+                                    <td><span id="confHouseRent"></span></td>
+                                    <td><span id="confMedical"></span></td>
+                                    <td><span id="confConveyance"></span></td>
+                                    <td><span id="confFood"></span></td>
+                                    <td>-</td>
+                                    <td><strong id="confGross"></strong></td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <p class="mt-25" style="font-size:14px;">ধন্যবাদান্তে,</p>
+
+                        <div class="flex-between mt-40" style="margin-top:60px;">
+                            <div>
+                                <div class="sig-line">ম্যানেজার<br>(এইচ.আর এন্ড কমপ্লায়েন্স)</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="sig-line">পরিচালক</div>
+                            </div>
+                        </div>
+
+                        <div class="copy-to mt-30" style="margin-top:36px;">
+                            <strong>অনুলিপিঃ</strong>
+                            <ol style="margin:6px 0 0 20px; padding:0;">
+                                <li>হিসাব বিভাগ</li>
+                                <li>ব্যক্তিগত নথি</li>
+                            </ol>
                         </div>
                     </div>
                 </div>
