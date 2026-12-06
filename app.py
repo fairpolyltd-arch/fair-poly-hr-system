@@ -873,6 +873,193 @@ def get_payroll():
     conn.close()
     return jsonify({'success': True, 'records': records, 'available_months': avail_months})
 
+@app.route('/api/payroll/export-excel', methods=['POST'])
+def export_payroll_excel():
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    data = request.json or {}
+    records = data.get('records', [])
+    month_title = (data.get('month_title') or 'SALARY SHEET').strip()
+    factory_name_en = (data.get('factory_name_en') or 'FAIR POLY LTD.').strip()
+    factory_name_bn = (data.get('factory_name_bn') or 'ফেয়ার পলি লিঃ').strip()
+    factory_address = (data.get('factory_address') or 'কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।').strip()
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Salary Sheet'
+
+    # Page setup: A4 Landscape, Fit to 1 page wide
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+
+    thin = Side(border_style='thin', color='475569')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    header_fill = PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid')
+    total_fill = PatternFill(start_color='E2E8F0', end_color='E2E8F0', fill_type='solid')
+    payable_fill = PatternFill(start_color='DCFCE7', end_color='DCFCE7', fill_type='solid')
+
+    # 24 columns (Action column completely excluded)
+    total_cols = 24
+    last_col_letter = get_column_letter(total_cols)
+
+    ws.merge_cells(f'A1:{last_col_letter}1')
+    ws['A1'] = factory_name_en.upper()
+    ws['A1'].font = Font(name='Arial', size=14, bold=True)
+    ws['A1'].alignment = Alignment(horizontal='center', vertical='center')
+
+    ws.merge_cells(f'A2:{last_col_letter}2')
+    ws['A2'] = factory_name_bn
+    ws['A2'].font = Font(name='Arial', size=12, bold=True)
+    ws['A2'].alignment = Alignment(horizontal='center', vertical='center')
+
+    ws.merge_cells(f'A3:{last_col_letter}3')
+    ws['A3'] = factory_address
+    ws['A3'].font = Font(name='Arial', size=10)
+    ws['A3'].alignment = Alignment(horizontal='center', vertical='center')
+
+    ws.merge_cells(f'A4:{last_col_letter}4')
+    ws['A4'] = f'MONTHLY SALARY / WAGES SHEET FOR THE MONTH OF {month_title.upper()}'
+    ws['A4'].font = Font(name='Arial', size=11, bold=True, underline='single')
+    ws['A4'].alignment = Alignment(horizontal='center', vertical='center')
+
+    # Header rows (rows 6 and 7)
+    r_h1 = 6
+    r_h2 = 7
+    single_headers = [
+        (1, 'SL'), (2, 'Card No'), (3, 'Name of Employee'), (4, 'Designation'),
+        (5, 'Section'), (6, 'Grd'), (7, 'Basic'), (8, 'H/Rent'),
+        (9, 'Med'), (10, 'Food'), (11, 'Conv'), (12, 'Gross'),
+        (18, 'Abs. Ded'), (22, 'Net Salary'), (23, 'Total Payable'), (24, 'Signature / Thumb')
+    ]
+    for col_idx, title in single_headers:
+        col_let = get_column_letter(col_idx)
+        ws.merge_cells(f'{col_let}{r_h1}:{col_let}{r_h2}')
+        cell = ws.cell(row=r_h1, column=col_idx, value=title)
+        cell.font = Font(name='Arial', size=9, bold=True)
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        cell.fill = payable_fill if col_idx == 23 else header_fill
+
+    ws.merge_cells(f'M{r_h1}:Q{r_h1}')
+    ws[f'M{r_h1}'] = 'Attendance Days'
+    ws[f'M{r_h1}'].font = Font(name='Arial', size=9, bold=True)
+    ws[f'M{r_h1}'].alignment = Alignment(horizontal='center', vertical='center')
+    ws[f'M{r_h1}'].fill = header_fill
+
+    for idx, sub in enumerate(['P', 'A', 'L', 'H', 'Pay'], start=13):
+        c = ws.cell(row=r_h2, column=idx, value=sub)
+        c.font = Font(name='Arial', size=8, bold=True)
+        c.alignment = Alignment(horizontal='center', vertical='center')
+        c.fill = header_fill
+
+    ws.merge_cells(f'S{r_h1}:U{r_h1}')
+    ws[f'S{r_h1}'] = 'Over Time'
+    ws[f'S{r_h1}'].font = Font(name='Arial', size=9, bold=True)
+    ws[f'S{r_h1}'].alignment = Alignment(horizontal='center', vertical='center')
+    ws[f'S{r_h1}'].fill = header_fill
+
+    for idx, sub in enumerate(['Hrs', 'Rate', 'OT Tk'], start=19):
+        c = ws.cell(row=r_h2, column=idx, value=sub)
+        c.font = Font(name='Arial', size=8, bold=True)
+        c.alignment = Alignment(horizontal='center', vertical='center')
+        c.fill = header_fill
+
+    for r in (r_h1, r_h2):
+        for c_idx in range(1, total_cols + 1):
+            ws.cell(row=r, column=c_idx).border = border
+
+    tot_basic = tot_house = tot_gross = tot_ded = tot_ot_hrs = tot_ot_tk = tot_net = tot_payable = 0.0
+    cur_row = 8
+    for idx, rec in enumerate(records, start=1):
+        basic = float(rec.get('basic') or 0)
+        house = float(rec.get('house_rent') or 0)
+        med = float(rec.get('medical') or 0)
+        fa = float(rec.get('fa') or 0)
+        ta = float(rec.get('ta') or 0)
+        gross = float(rec.get('gross') or 0)
+        p_days = int(rec.get('present_days') or 0)
+        a_days = int(rec.get('absent_days') or 0)
+        l_days = int(rec.get('leave_days') or 0)
+        h_days = int(rec.get('holiday_days') or 0)
+        pay_days = int(rec.get('payable_days') or 0)
+        ded = float(rec.get('absent_deduction') or 0)
+        ot_h = float(rec.get('ot_hours') or 0)
+        ot_rate = float(rec.get('ot_rate') or 0)
+        ot_tk = float(rec.get('ot_amount') or 0)
+        net = float(rec.get('net_salary') or 0)
+        payable = float(rec.get('total_payable') or (net + ot_tk))
+
+        tot_basic += basic
+        tot_house += house
+        tot_gross += gross
+        tot_ded += ded
+        tot_ot_hrs += ot_h
+        tot_ot_tk += ot_tk
+        tot_net += net
+        tot_payable += payable
+
+        vals = [
+            idx, str(rec.get('emp_id', '')), str(rec.get('name', '')),
+            str(rec.get('designation', '')), str(rec.get('section', '')), str(rec.get('grade', '')),
+            round(basic), round(house), round(med), round(fa), round(ta), round(gross),
+            p_days, a_days, l_days, h_days, pay_days,
+            round(ded), ot_h, round(ot_rate, 2), round(ot_tk),
+            round(net), round(payable), ''
+        ]
+        for c_idx, val in enumerate(vals, start=1):
+            cell = ws.cell(row=cur_row, column=c_idx, value=val)
+            cell.font = Font(name='Arial', size=9, bold=(c_idx in (12, 22, 23)))
+            cell.border = border
+            cell.alignment = Alignment(horizontal='left' if c_idx == 3 else 'center', vertical='center')
+            if c_idx == 23:
+                cell.fill = payable_fill
+        ws.row_dimensions[cur_row].height = 20
+        cur_row += 1
+
+    # Grand total row
+    ws.merge_cells(f'A{cur_row}:F{cur_row}')
+    ws[f'A{cur_row}'] = 'GRAND TOTAL:'
+    ws[f'A{cur_row}'].alignment = Alignment(horizontal='right', vertical='center')
+    totals_map = {
+        7: round(tot_basic), 8: round(tot_house), 12: round(tot_gross),
+        18: round(tot_ded), 19: round(tot_ot_hrs, 1), 21: round(tot_ot_tk),
+        22: round(tot_net), 23: round(tot_payable)
+    }
+    for c_idx in range(1, total_cols + 1):
+        cell = ws.cell(row=cur_row, column=c_idx)
+        if c_idx in totals_map:
+            cell.value = totals_map[c_idx]
+        cell.font = Font(name='Arial', size=9, bold=True)
+        cell.fill = total_fill
+        cell.border = border
+        if c_idx > 6:
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+    ws.row_dimensions[cur_row].height = 22
+
+    widths = {
+        1: 5, 2: 9, 3: 24, 4: 18, 5: 13, 6: 7,
+        7: 9, 8: 9, 9: 6, 10: 6, 11: 6, 12: 10,
+        13: 5, 14: 5, 15: 5, 16: 5, 17: 6,
+        18: 9, 19: 6, 20: 7, 21: 10, 22: 11, 23: 12, 24: 16
+    }
+    for c_idx, w in widths.items():
+        ws.column_dimensions[get_column_letter(c_idx)].width = w
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    safe_month = re.sub(r'[^A-Za-z0-9_-]+', '_', month_title)
+    return send_file(
+        out,
+        as_attachment=True,
+        download_name=f'Salary_Sheet_{safe_month}.xlsx',
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+
 @app.route('/api/payroll/<int:record_id>', methods=['PUT'])
 def update_payroll_entry(record_id):
     data = request.json or {}

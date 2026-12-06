@@ -1836,6 +1836,74 @@ function printAllDocuments() {
 // ---------------------------------------------------------------------
 
 let currentPayrollRecords = [];
+let displayedPayrollRecords = [];
+
+function syncSalaryMonthTitle(val) {
+    const monthTitle = document.getElementById('salarySheetMonthTitle');
+    if (monthTitle) {
+        monthTitle.innerText = (val || '').trim().toUpperCase();
+    }
+}
+
+function onAttendanceFileSelected(input) {
+    if (!input || !input.files || !input.files.length) return;
+    const fname = input.files[0].name || '';
+    const monthNames = [
+        { full: 'January', keys: ['january', 'jan'] },
+        { full: 'February', keys: ['february', 'feb'] },
+        { full: 'March', keys: ['march', 'mar'] },
+        { full: 'April', keys: ['april', 'apr'] },
+        { full: 'May', keys: ['may'] },
+        { full: 'June', keys: ['june', 'jun'] },
+        { full: 'July', keys: ['july', 'jul'] },
+        { full: 'August', keys: ['august', 'aug'] },
+        { full: 'September', keys: ['september', 'sept', 'sep'] },
+        { full: 'October', keys: ['october', 'oct'] },
+        { full: 'November', keys: ['november', 'nov'] },
+        { full: 'December', keys: ['december', 'dec'] }
+    ];
+
+    const lower = fname.toLowerCase();
+    let detectedMonth = null;
+    for (const m of monthNames) {
+        for (const k of m.keys) {
+            const regex = new RegExp(`(^|[^a-z])${k}([^a-z]|$)`, 'i');
+            if (regex.test(lower)) {
+                detectedMonth = m.full;
+                break;
+            }
+        }
+        if (detectedMonth) break;
+    }
+
+    let detectedYear = null;
+    const y4 = fname.match(/(20\d{2})/);
+    if (y4) {
+        detectedYear = y4[1];
+    } else {
+        const y2 = fname.match(/(?:^|[^0-9])(\d{2})(?:[^0-9]|$)/g);
+        if (y2 && y2.length > 0) {
+            const lastNum = y2[y2.length - 1].replace(/\D/g, '');
+            if (parseInt(lastNum, 10) >= 20 && parseInt(lastNum, 10) <= 35) {
+                detectedYear = '20' + lastNum;
+            }
+        }
+    }
+
+    if (detectedMonth) {
+        const yr = detectedYear || String(new Date().getFullYear());
+        const formatted = `${detectedMonth} ${yr}`;
+        const monthInput = document.getElementById('payrollMonthInput');
+        if (monthInput) monthInput.value = formatted;
+        syncSalaryMonthTitle(formatted);
+
+        const daysInput = document.getElementById('payrollDaysInput');
+        if (daysInput) {
+            const m31 = ['January', 'March', 'May', 'July', 'August', 'October', 'December'];
+            daysInput.value = m31.includes(detectedMonth) ? 31 : (detectedMonth === 'February' ? 28 : 30);
+        }
+    }
+}
 
 async function uploadAttendanceFile() {
     const fileInput = document.getElementById('attendanceFileInput');
@@ -1849,8 +1917,8 @@ async function uploadAttendanceFile() {
     }
 
     const file = fileInput.files[0];
-    const monthStr = monthInput ? monthInput.value.trim() : 'September 2026';
-    const daysCount = daysInput ? daysInput.value.trim() : '30';
+    const monthStr = (monthInput && monthInput.value.trim()) ? monthInput.value.trim() : 'October 2026';
+    const daysCount = daysInput ? daysInput.value.trim() : '31';
 
     const formData = new FormData();
     formData.append('file', file);
@@ -1871,6 +1939,16 @@ async function uploadAttendanceFile() {
 
         if (data.success) {
             currentPayrollRecords = data.records;
+            const sel = document.getElementById('payrollMonthSelect');
+            if (sel) {
+                if (!Array.from(sel.options).some(o => o.value === monthStr)) {
+                    const opt = document.createElement('option');
+                    opt.value = monthStr;
+                    opt.textContent = monthStr;
+                    sel.insertBefore(opt, sel.firstChild);
+                }
+                sel.value = monthStr;
+            }
             renderPayrollTable(currentPayrollRecords, monthStr);
             if (statusMsg) {
                 statusMsg.innerHTML = `✅ ${data.message}`;
@@ -1899,6 +1977,7 @@ function onMonthSelectChanged() {
     const month = sel.value;
     const monthInput = document.getElementById('payrollMonthInput');
     if (monthInput) monthInput.value = month;
+    syncSalaryMonthTitle(month);
     const daysInput = document.getElementById('payrollDaysInput');
     if (daysInput) {
         daysInput.value = (month.toLowerCase().includes('july') || month.toLowerCase().includes('august') || month.toLowerCase().includes('october') || month.toLowerCase().includes('december') || month.toLowerCase().includes('january') || month.toLowerCase().includes('march') || month.toLowerCase().includes('may')) ? 31 : 30;
@@ -1908,29 +1987,29 @@ function onMonthSelectChanged() {
 
 function loadCurrentMonthSalaries() {
     const sel = document.getElementById('payrollMonthSelect');
-    const month = sel ? sel.value : (document.getElementById('payrollMonthInput') ? document.getElementById('payrollMonthInput').value : 'September 2026');
+    const month = sel ? sel.value : (document.getElementById('payrollMonthInput') ? document.getElementById('payrollMonthInput').value : 'October 2026');
     fetchPayrollData(month);
 }
 
 async function fetchPayrollData(monthStr) {
     const sel = document.getElementById('payrollMonthSelect');
-    monthStr = monthStr || (sel ? sel.value : 'September 2026');
-    const monthTitle = document.getElementById('salarySheetMonthTitle');
-    if (monthTitle) monthTitle.innerText = monthStr.toUpperCase();
+    const monthInput = document.getElementById('payrollMonthInput');
+    monthStr = monthStr || (sel ? sel.value : 'October 2026');
+    if (monthInput && monthStr) monthInput.value = monthStr;
+    syncSalaryMonthTitle(monthStr);
 
     try {
         const res = await fetch(`/api/payroll?month=${encodeURIComponent(monthStr)}`);
         const data = await res.json();
 
         if (data.available_months && sel) {
-            const currentSel = sel.value;
             let optionsHtml = '';
             data.available_months.forEach(m => {
                 optionsHtml += `<option value="${m}" ${m === monthStr ? 'selected' : ''}>${m}</option>`;
             });
             sel.innerHTML = optionsHtml;
-            if (currentSel && Array.from(sel.options).some(o => o.value === currentSel)) {
-                sel.value = currentSel;
+            if (Array.from(sel.options).some(o => o.value === monthStr)) {
+                sel.value = monthStr;
             }
         }
 
@@ -1998,12 +2077,15 @@ function resetPayrollFilter() {
 }
 
 function renderPayrollTable(records, monthStr, updateSections = true) {
+    displayedPayrollRecords = records || [];
     const tbody = document.getElementById('salaryTableBody');
     const tfoot = document.getElementById('salaryTableFoot');
     const monthTitle = document.getElementById('salarySheetMonthTitle');
 
-    if (monthTitle && monthStr) {
-        monthTitle.innerText = monthStr.toUpperCase();
+    const editedMonth = document.getElementById('payrollMonthInput')?.value?.trim();
+    const displayMonth = editedMonth || monthStr;
+    if (monthTitle && displayMonth) {
+        monthTitle.innerText = displayMonth.toUpperCase();
     }
 
     if (updateSections) {
@@ -2269,56 +2351,127 @@ function updatePayrollCounters(records, totGross, totOtHours, totOtTk, totDed, t
     if (elGrand) elGrand.innerText = `৳ ${Math.round(totPayable || (totNet + totOtTk)).toLocaleString()}`;
 }
 
-function exportPayrollToExcel() {
-    if (!currentPayrollRecords || currentPayrollRecords.length === 0) {
+async function exportPayrollToExcel() {
+    const recordsToExport = (displayedPayrollRecords && displayedPayrollRecords.length > 0)
+        ? displayedPayrollRecords
+        : currentPayrollRecords;
+
+    if (!recordsToExport || recordsToExport.length === 0) {
         alert('ডাউনলোড করার মতো কোনো স্যালারি ডাটা পাওয়া যায়নি!');
         return;
     }
 
-    let csvContent = "data:text/csv;charset=utf-8,\uFEFF";
-    csvContent += "SL,Card No,Name,Designation,Section,Grade,Basic,House Rent,Medical,Food,TA,Gross,Present,Absent,Leave,Holiday,Payable Days,Absent Ded,OT Hours,OT Rate,OT Amount,Net Salary,Total Payable\n";
+    const monthTitle = (document.getElementById('salarySheetMonthTitle')?.innerText || document.getElementById('payrollMonthInput')?.value || 'SALARY SHEET').trim();
+    const factoryNameEn = document.querySelector('#salarySheetPrintArea .printFactoryNameEn')?.innerText || 'FAIR POLY LTD.';
+    const factoryNameBn = document.querySelector('#salarySheetPrintArea .printFactoryNameBn')?.innerText || 'ফেয়ার পলি লিঃ';
+    const factoryAddress = document.querySelector('#salarySheetPrintArea .printFactoryAddress')?.innerText || 'কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।';
 
-    currentPayrollRecords.forEach((r, idx) => {
-        const net = Number(r.net_salary) || 0;
-        const otTk = Number(r.ot_amount) || 0;
-        const payable = Number(r.total_payable) || (net + otTk);
-        const row = [
-            idx + 1,
-            `"${r.emp_id}"`,
-            `"${r.name}"`,
-            `"${r.designation}"`,
-            `"${r.section}"`,
-            `"${r.grade}"`,
-            r.basic,
-            r.house_rent,
-            r.medical,
-            r.fa,
-            r.ta,
-            r.gross,
-            r.present_days,
-            r.absent_days,
-            r.leave_days || 0,
-            r.holiday_days,
-            r.payable_days,
-            r.absent_deduction,
-            r.ot_hours,
-            r.ot_rate,
-            r.ot_amount,
-            r.net_salary,
-            payable
-        ];
-        csvContent += row.join(",") + "\n";
-    });
+    try {
+        const res = await fetch('/api/payroll/export-excel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                records: recordsToExport,
+                month_title: monthTitle,
+                factory_name_en: factoryNameEn,
+                factory_name_bn: factoryNameBn,
+                factory_address: factoryAddress
+            })
+        });
+        if (!res.ok) {
+            throw new Error('Export failed');
+        }
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const safeMonth = monthTitle.replace(/\s+/g, '_');
+        link.href = url;
+        link.download = `Salary_Sheet_${safeMonth}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+    } catch (e) {
+        console.error('Excel export error:', e);
+        alert('❌ এক্সেল ফাইল ডাউনলোড করতে সমস্যা হয়েছে!');
+    }
+}
 
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    const sel = document.getElementById('payrollMonthSelect');
-    const month = (sel ? sel.value : (document.getElementById('payrollMonthInput') ? document.getElementById('payrollMonthInput').value : 'September_2026')).replace(/\s+/g, '_');
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Salary_Sheet_${month}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+function openSalaryPageSetupModal() {
+    const modal = document.getElementById('salaryPageSetupModal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function closeSalaryPageSetupModal(e) {
+    const modal = document.getElementById('salaryPageSetupModal');
+    if (!modal) return;
+    if (!e || e.target.id === 'salaryPageSetupModal' || e.target.classList.contains('btn-close')) {
+        modal.style.display = 'none';
+    }
+}
+
+function printSalarySheetOnly() {
+    const paperSize = document.getElementById('salaryPageSize')?.value || 'A4';
+    const orientation = document.getElementById('salaryPageOrientation')?.value || 'landscape';
+    const margin = document.getElementById('salaryPageMargin')?.value || '6mm';
+    const fontSize = document.getElementById('salaryPageFontSize')?.value || '9.5px';
+
+    let styleEl = document.getElementById('salaryPrintPageStyle');
+    if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'salaryPrintPageStyle';
+        document.head.appendChild(styleEl);
+    }
+
+    styleEl.textContent = `
+        @media print {
+            @page {
+                size: ${paperSize} ${orientation};
+                margin: ${margin};
+            }
+            body.print-salary-only .top-nav,
+            body.print-salary-only .top-module-nav,
+            body.print-salary-only .sidebar,
+            body.print-salary-only .mobile-doc-indicator,
+            body.print-salary-only .mobile-bottom-bar,
+            body.print-salary-only #tab-14 .card-header,
+            body.print-salary-only #tab-14 .payroll-config-card,
+            body.print-salary-only #tab-14 .payroll-summary-grid,
+            body.print-salary-only #tab-14 .payroll-filter-bar,
+            body.print-salary-only .no-print {
+                display: none !important;
+            }
+            body.print-salary-only .content-area {
+                padding: 0 !important;
+                margin: 0 !important;
+                background: #ffffff !important;
+                overflow: visible !important;
+                max-height: none !important;
+            }
+            body.print-salary-only #tab-14 .card-box {
+                border: none !important;
+                box-shadow: none !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            body.print-salary-only #salarySheetPrintArea {
+                border: none !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            body.print-salary-only #salaryDataTable,
+            body.print-salary-only #salaryDataTable th,
+            body.print-salary-only #salaryDataTable td {
+                font-size: ${fontSize} !important;
+            }
+        }
+    `;
+
+    document.body.classList.add('print-salary-only');
+    window.print();
+    setTimeout(() => {
+        document.body.classList.remove('print-salary-only');
+    }, 1000);
 }
 
 // ---------------------------------------------------------------------

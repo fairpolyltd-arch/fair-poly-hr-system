@@ -2025,37 +2025,42 @@
                         <h2>📊 মাসিক স্যালারি ও অ্যাটেন্ডেন্স শিট (Monthly Attendance & Salary Sheet)</h2>
                         <p class="text-muted">ZKTeco ফিঙ্গারপ্রিন্ট মেশিনের CSV ফাইল আপলোড করে স্বয়ংক্রিয়ভাবে স্যালারি, ওভারটাইম ও কর্তন হিসাব করুন (বাংলাদেশ শ্রমআইন ২০০৬ ও ২০২৩ গেজেট অনুযায়ী)।</p>
                     </div>
-                    <div class="header-actions" style="display:flex; gap:10px; align-items:center;">
-                        <button class="btn btn-primary" onclick="window.print()">🖨️ স্যালারি শিট প্রিন্ট করুন</button>
-                        <button class="btn btn-secondary" onclick="exportPayrollToExcel()">📥 এক্সেল ডাউনলোড</button>
+                    <div class="header-actions" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <button type="button" class="btn btn-primary" onclick="printSalarySheetOnly()">🖨️ শুধু স্যালারি শিট প্রিন্ট</button>
+                        <button type="button" class="btn btn-outline" onclick="openSalaryPageSetupModal()" style="border-color:#2563eb; color:#1e40af; font-weight:600;">⚙️ পেজ সেটআপ</button>
+                        <button type="button" class="btn btn-secondary" onclick="exportPayrollToExcel()">📥 এক্সেল ডাউনলোড (.xlsx)</button>
                     </div>
                 </div>
 
                 <!-- UPLOAD & CONFIGURATION CARD -->
                 <div class="payroll-config-card" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:18px; margin-bottom:20px;">
                     <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:flex-end;">
-                        <div style="width:220px;">
+                        <div style="width:200px;">
                             <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">📅 বেতনের মাস (Select Month):</label>
                             <select id="payrollMonthSelect" onchange="onMonthSelectChanged()" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; width:100%; font-weight:600; color:#0f172a;">
-                                <option value="September 2026" selected>September 2026 (সেপ্টেম্বর ২০২৬)</option>
+                                <option value="October 2026" selected>October 2026 (অক্টোবর ২০২৬)</option>
+                                <option value="September 2026">September 2026 (সেপ্টেম্বর ২০২৬)</option>
                                 <option value="July 2026">July 2026 (জুলাই ২০২৬)</option>
                             </select>
-                            <input type="hidden" id="payrollMonthInput" value="September 2026">
                         </div>
-                        <div style="width:110px;">
-                            <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">মাসের দিন (Days):</label>
-                            <input type="number" id="payrollDaysInput" value="30" min="28" max="31" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; width:100%;">
+                        <div style="width:190px;">
+                            <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">✏️ শিটের মাসের নাম (Edit):</label>
+                            <input type="text" id="payrollMonthInput" value="October 2026" placeholder="যেমন: October 2026" oninput="syncSalaryMonthTitle(this.value)" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; width:100%; font-weight:600; color:#0f172a;">
+                        </div>
+                        <div style="width:95px;">
+                            <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">মাসের দিন:</label>
+                            <input type="number" id="payrollDaysInput" value="31" min="28" max="31" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; width:100%;">
                         </div>
                         <div>
-                            <button type="button" class="btn btn-primary" style="padding:10px 20px; font-weight:bold; font-size:13.5px; background:#1d4ed8; color:white; border-radius:6px; cursor:pointer;" onclick="loadCurrentMonthSalaries()">👥 সকল কর্মীর স্যালারি দেখুন</button>
+                            <button type="button" class="btn btn-primary" style="padding:10px 18px; font-weight:bold; font-size:13.5px; background:#1d4ed8; color:white; border-radius:6px; cursor:pointer;" onclick="loadCurrentMonthSalaries()">👥 সকল কর্মীর স্যালারি দেখুন</button>
                         </div>
                         <div>
-                            <button type="button" class="btn btn-success" style="padding:10px 18px; font-weight:bold; font-size:13.5px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncPayrollFromAttendance()">🔄 বায়োমেট্রিক হাজিরা থেকে স্যালারি সিঙ্ক</button>
+                            <button type="button" class="btn btn-success" style="padding:10px 16px; font-weight:bold; font-size:13.5px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncPayrollFromAttendance()">🔄 বায়োমেট্রিক হাজিরা থেকে স্যালারি সিঙ্ক</button>
                         </div>
                         <div style="flex:1; min-width:260px;">
-                            <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">📁 ZKTeco নতুন অ্যাটেন্ডেন্স ফাইল (CSV / Excel):</label>
+                            <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">📁 ZKTeco / মাসিক অ্যাটেন্ডেন্স ফাইল (CSV / Excel):</label>
                             <div style="display:flex; gap:8px;">
-                                <input type="file" id="attendanceFileInput" accept=".csv, .xlsx, .xls" style="padding:7px; background:white; border:1px solid #cbd5e1; border-radius:6px; flex:1;">
+                                <input type="file" id="attendanceFileInput" accept=".csv, .xlsx, .xls" onchange="onAttendanceFileSelected(this)" style="padding:7px; background:white; border:1px solid #cbd5e1; border-radius:6px; flex:1;">
                                 <button type="button" class="btn btn-success" style="padding:8px 16px; font-weight:bold; font-size:13px; white-space:nowrap; cursor:pointer;" onclick="uploadAttendanceFile()">⚡ নতুন হিসাব</button>
                             </div>
                         </div>
@@ -2112,9 +2117,9 @@
                     <div class="salary-print-header" style="text-align:center; margin-bottom:15px;">
                         <h2 class="printFactoryNameEn" style="font-size:20px; margin:0; text-transform:uppercase;">FAIR POLY LTD.</h2>
                         <h3 class="printFactoryNameBn" style="font-size:16px; margin:2px 0 0 0;">ফেয়ার পলি লিঃ</h3>
-                        <p style="font-size:12px; margin:2px 0; color:#555;">পোস্ট: মুরাদপুর, থানা: বন্দর, জেলা: নারায়ণগঞ্জ।</p>
+                        <p class="printFactoryAddress" style="font-size:12px; margin:2px 0; color:#555;">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
                         <h4 style="margin:6px 0 0 0; font-size:15px; font-weight:bold; text-decoration:underline;">
-                            MONTHLY SALARY / WAGES SHEET FOR THE MONTH OF <span id="salarySheetMonthTitle">SEPTEMBER-2026</span>
+                            MONTHLY SALARY / WAGES SHEET FOR THE MONTH OF <span id="salarySheetMonthTitle">OCTOBER 2026</span>
                         </h4>
                     </div>
 
@@ -2865,6 +2870,57 @@
                             <!-- Populated by JS -->
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SALARY SHEET PAGE SETUP MODAL -->
+    <div id="salaryPageSetupModal" class="modal-overlay no-print" onclick="closeSalaryPageSetupModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="max-width:480px;">
+            <div class="modal-header">
+                <h3>⚙️ স্যালারি শিট প্রিন্ট ও পেজ সেটআপ</h3>
+                <button type="button" class="btn-close" onclick="closeSalaryPageSetupModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div style="display:flex; flex-direction:column; gap:14px;">
+                    <div>
+                        <label style="font-weight:600; display:block; margin-bottom:5px; color:#1e293b;">📄 কাগজের সাইজ (Paper Size):</label>
+                        <select id="salaryPageSize" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;">
+                            <option value="A4" selected>A4 (210mm × 297mm)</option>
+                            <option value="Legal">Legal (8.5in × 14in - বড় শীট)</option>
+                            <option value="Letter">Letter (8.5in × 11in)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-weight:600; display:block; margin-bottom:5px; color:#1e293b;">🔄 পেজ ওরিয়েন্টেশন (Orientation):</label>
+                        <select id="salaryPageOrientation" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;">
+                            <option value="landscape" selected>Landscape (আড়াআড়ি - সব কলামের জন্য উত্তম)</option>
+                            <option value="portrait">Portrait (লম্বালম্বি)</option>
+                        </select>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="font-weight:600; display:block; margin-bottom:5px; color:#1e293b;">📏 মার্জিন (Margin):</label>
+                            <select id="salaryPageMargin" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;">
+                                <option value="6mm" selected>Narrow (6mm - প্রস্তাবিত)</option>
+                                <option value="10mm">Normal (10mm)</option>
+                                <option value="4mm">Minimum (4mm)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-weight:600; display:block; margin-bottom:5px; color:#1e293b;">🔠 ফন্ট সাইজ (Scale):</label>
+                            <select id="salaryPageFontSize" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;">
+                                <option value="9.5px" selected>Standard (9.5px)</option>
+                                <option value="8.5px">Compact (8.5px)</option>
+                                <option value="7.5px">Extra Compact (7.5px)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:8px; border-top:1px solid #e2e8f0; padding-top:12px;">
+                        <button type="button" class="btn btn-secondary" onclick="closeSalaryPageSetupModal()">বন্ধ করুন</button>
+                        <button type="button" class="btn btn-primary" onclick="closeSalaryPageSetupModal(); printSalarySheetOnly();">🖨️ সেটআপ অনুযায়ী প্রিন্ট করুন</button>
+                    </div>
                 </div>
             </div>
         </div>
