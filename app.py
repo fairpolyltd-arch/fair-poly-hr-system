@@ -304,17 +304,20 @@ def factory_settings():
 @app.route('/api/employees', methods=['GET'])
 def get_employees():
     query = request.args.get('q', '').strip()
+    section = request.args.get('section', '').strip()
     conn = get_db()
     cursor = conn.cursor()
+    sql = 'SELECT * FROM employees WHERE 1=1'
+    params = []
     if query:
         search = f'%{query}%'
-        cursor.execute('''
-        SELECT * FROM employees 
-        WHERE name_bn LIKE ? OR name_en LIKE ? OR emp_id_en LIKE ? OR emp_id_bn LIKE ? OR section_bn LIKE ?
-        ORDER BY id DESC
-        ''', (search, search, search, search, search))
-    else:
-        cursor.execute('SELECT * FROM employees ORDER BY id DESC')
+        sql += ' AND (name_bn LIKE ? OR name_en LIKE ? OR emp_id_en LIKE ? OR emp_id_bn LIKE ? OR section_bn LIKE ? OR section_en LIKE ?)'
+        params.extend([search, search, search, search, search, search])
+    if section and section.lower() != 'all':
+        sql += ' AND (LOWER(TRIM(section_en)) = LOWER(TRIM(?)) OR LOWER(TRIM(section_bn)) = LOWER(TRIM(?)))'
+        params.extend([section, section])
+    sql += ' ORDER BY id DESC'
+    cursor.execute(sql, params)
     rows = cursor.fetchall()
     employees = [dict(r) for r in rows]
     conn.close()

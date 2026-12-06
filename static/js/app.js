@@ -1405,6 +1405,7 @@ async function fetchEmployees() {
         if (data.success) {
             allEmployees = data.employees;
             document.getElementById('empTotalCount').textContent = allEmployees.length;
+            populateDepartmentFilters();
             if (allEmployees.length > 0 && !currentEmployee) {
                 loadEmployee(allEmployees[0]);
             }
@@ -1596,9 +1597,77 @@ async function saveEmployeeData() {
 // 10. EMPLOYEE DIRECTORY & MODAL
 // ---------------------------------------------------------------------
 
+function getEmployeeDeptName(emp) {
+    return (emp.section_en || emp.section_bn || 'অন্যান্য').trim();
+}
+
+function populateDepartmentFilters() {
+    const deptCounts = {};
+    allEmployees.forEach(emp => {
+        const dept = getEmployeeDeptName(emp);
+        deptCounts[dept] = (deptCounts[dept] || 0) + 1;
+    });
+    const sortedDepts = Object.keys(deptCounts).sort((a, b) => a.localeCompare(b));
+
+    const modalSel = document.getElementById('empModalDeptFilter');
+    if (modalSel) {
+        const prev = modalSel.value || 'all';
+        let opts = `<option value="all">সকল ডিপার্টমেন্ট (${toBnNum(allEmployees.length)} জন)</option>`;
+        sortedDepts.forEach(d => {
+            opts += `<option value="${d}">${d} (${toBnNum(deptCounts[d])} জন)</option>`;
+        });
+        modalSel.innerHTML = opts;
+        if (prev && Array.from(modalSel.options).some(o => o.value === prev)) {
+            modalSel.value = prev;
+        }
+    }
+
+    const searchSel = document.getElementById('searchDeptFilter');
+    if (searchSel) {
+        const prev = searchSel.value || 'all';
+        let opts = `<option value="all">সকল ডিপার্টমেন্ট (${toBnNum(allEmployees.length)})</option>`;
+        sortedDepts.forEach(d => {
+            opts += `<option value="${d}">${d} (${toBnNum(deptCounts[d])})</option>`;
+        });
+        searchSel.innerHTML = opts;
+        if (prev && Array.from(searchSel.options).some(o => o.value === prev)) {
+            searchSel.value = prev;
+        }
+    }
+}
+
 function openEmployeeModal() {
-    renderEmployeeTable(allEmployees);
+    populateDepartmentFilters();
+    filterEmployeeModal();
     document.getElementById('employeeModal').style.display = 'flex';
+}
+
+function filterEmployeeModal() {
+    const dept = (document.getElementById('empModalDeptFilter')?.value || 'all').trim();
+    const q = (document.getElementById('empModalSearchInput')?.value || '').trim().toLowerCase();
+
+    const filtered = allEmployees.filter(emp => {
+        const empDept = getEmployeeDeptName(emp);
+        if (dept !== 'all' && empDept.toLowerCase() !== dept.toLowerCase()) {
+            return false;
+        }
+        if (q) {
+            const hay = [
+                emp.emp_id_en, emp.emp_id_bn,
+                emp.name_bn, emp.name_en,
+                emp.designation_bn, emp.designation_en,
+                emp.section_bn, emp.section_en
+            ].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const badge = document.getElementById('empModalCountBadge');
+    if (badge) {
+        badge.textContent = `মোট: ${toBnNum(filtered.length)} জন`;
+    }
+    renderEmployeeTable(filtered);
 }
 
 function closeEmployeeModal(e) {
@@ -1610,6 +1679,10 @@ function closeEmployeeModal(e) {
 function renderEmployeeTable(list) {
     const tbody = document.getElementById('empTableBody');
     tbody.innerHTML = '';
+    if (!list || list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:18px; color:#64748b;">এই ডিপার্টমেন্ট বা সার্চে কোনো কর্মী পাওয়া যায়নি।</td></tr>`;
+        return;
+    }
     list.forEach(emp => {
         const tr = document.createElement('tr');
         const photoSrc = emp.worker_photo || '/static/img/default_logo.png';
@@ -1618,7 +1691,7 @@ function renderEmployeeTable(list) {
             <td><img src="${photoSrc}" style="width:36px; height:42px; object-fit:cover; border-radius:4px; border:1px solid #cbd5e1;"></td>
             <td><strong>${emp.name_bn}</strong><br><small class="text-muted">${emp.name_en || ''}</small></td>
             <td>${emp.designation_bn || ''}</td>
-            <td><span class="badge-tag">${emp.section_bn || ''}</span></td>
+            <td><span class="badge-tag">${emp.section_bn || emp.section_en || ''}</span></td>
             <td><strong>${toBnNum(emp.gross_salary || 0)}</strong> ৳</td>
             <td>
                 <button class="btn btn-sm btn-primary" onclick="selectEmployee(${emp.id})">লোড</button>
@@ -1644,7 +1717,7 @@ async function deleteEmployee(id) {
         const result = await res.json();
         if (result.success) {
             await fetchEmployees();
-            renderEmployeeTable(allEmployees);
+            filterEmployeeModal();
             if (currentEmployee && currentEmployee.id === id) {
                 if (allEmployees.length > 0) loadEmployee(allEmployees[0]);
                 else createNewEmployee();
@@ -1655,28 +1728,39 @@ async function deleteEmployee(id) {
     }
 }
 
+function onSearchDeptChange() {
+    const val = document.getElementById('employeeSearch')?.value || '';
+    handleSearch(val);
+}
+
 async function handleSearch(val) {
     const dropdown = document.getElementById('searchDropdown');
     if (!dropdown) return;
 
     val = (val || '').trim();
-    if (!val) {
+    const dept = (document.getElementById('searchDeptFilter')?.value || 'all').trim();
+
+    if (!val && dept === 'all') {
         dropdown.style.display = 'none';
         return;
     }
 
     try {
-        const res = await fetch(`/api/employees?q=${encodeURIComponent(val)}`);
+        const params = new URLSearchParams();
+        if (val) params.set('q', val);
+        if (dept !== 'all') params.set('section', dept);
+
+        const res = await fetch(`/api/employees?${params.toString()}`);
         const data = await res.json();
         if (data.success && data.employees) {
-            renderSearchDropdown(data.employees);
+            renderSearchDropdown(data.employees, dept);
         }
     } catch (e) {
         console.error('Search error:', e);
     }
 }
 
-function renderSearchDropdown(list) {
+function renderSearchDropdown(list, dept = 'all') {
     const dropdown = document.getElementById('searchDropdown');
     if (!dropdown) return;
 
@@ -1686,8 +1770,14 @@ function renderSearchDropdown(list) {
         return;
     }
 
-    let html = '';
-    list.slice(0, 15).forEach(emp => {
+    const headerTitle = (dept && dept !== 'all')
+        ? `${dept} ডিপার্টমেন্ট (${toBnNum(list.length)} জন)`
+        : `সার্চ ফলাফল (${toBnNum(list.length)} জন)`;
+
+    let html = `<div style="padding:8px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:12px; font-weight:700; color:#1e40af; position:sticky; top:0;">${headerTitle}</div>`;
+    const itemsToShow = (dept && dept !== 'all') ? list : list.slice(0, 20);
+
+    itemsToShow.forEach(emp => {
         const photoSrc = emp.worker_photo || '/static/img/default_logo.png';
         const name = emp.name_bn || emp.name_en || 'নামহীন কর্মী';
         const idStr = emp.emp_id_en || emp.emp_id_bn || emp.id;
