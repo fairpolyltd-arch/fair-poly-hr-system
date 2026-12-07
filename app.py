@@ -11,6 +11,8 @@ from datetime import datetime, date, timedelta, time as datetime_time
 from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
+app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
+app.config['TEMPLATES_AUTO_RELOAD'] = True
 DB_PATH = os.path.join(os.path.dirname(__file__), 'personal_files.db')
 
 def get_db():
