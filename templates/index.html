@@ -2116,13 +2116,16 @@
                     </div>
                 </div>
 
-                <!-- SALARY vs OT SHEET SUB-TAB SWITCHER -->
+                <!-- SALARY vs OT vs SUMMARY SHEET SUB-TAB SWITCHER -->
                 <div class="no-print" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:12px;">
                     <button type="button" class="btn" id="btnPaySubSalary" onclick="switchPayrollSubTab('salary')" style="background:#1d4ed8; color:white; font-weight:bold; padding:9px 22px; border-radius:6px; border:none; cursor:pointer; font-size:13.5px;">
                         💵 স্যালারি শিট (Salary Sheet)
                     </button>
                     <button type="button" class="btn btn-secondary" id="btnPaySubOT" onclick="switchPayrollSubTab('ot')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
                         ⏱️ ওভারটাইম শিট (OT Sheet - Cartoon, Poly, Crochet, Jacquard)
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btnPaySubSummary" onclick="switchPayrollSubTab('summary')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
+                        📋 ফাইনাল সামারি শিট (Final Summary)
                     </button>
                 </div>
 
@@ -2251,6 +2254,100 @@
 
                     <!-- SIGNATURE BLOCK FOR OT SHEET -->
                     <div class="salary-sheet-signatures" style="margin-top:40px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Prepared By</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Checked By (HR)</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Accounts Manager</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Managing Director</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- FINAL SUMMARY SHEET (SALARY + OT SECTION-WISE SUMMARY) -->
+                <div class="salary-sheet-paper" id="summarySheetPrintArea" style="display:none;">
+                    <div class="salary-print-header" style="text-align:left; margin-bottom:14px;">
+                        <h2 class="printFactoryNameEn" style="font-size:18px; margin:0; font-weight:bold;">Fair Poly Ltd</h2>
+                        <p class="printFactoryAddress" style="font-size:12px; margin:2px 0; color:#334155;">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                        <div style="font-size:13.5px; font-weight:bold; margin-top:6px;">Salary Sheet</div>
+                        <div style="font-size:14px; font-weight:bold; margin-top:2px;">
+                            For the month of <span id="summarySheetMonthTitle">OCTOBER 2026</span>
+                        </div>
+                    </div>
+
+                    <div style="overflow-x:auto;">
+                        <!-- TABLE 1: SECTION-WISE SALARY SUMMARY -->
+                        <table class="salary-data-table" id="summarySalaryTable" style="width:100%; border-collapse:collapse; font-size:12px; text-align:right; margin-bottom:24px;">
+                            <thead>
+                                <tr style="background:#f8fafc; font-weight:bold; text-align:center;">
+                                    <th style="border:1.5px solid #000; padding:7px 8px;">Section</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Population</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Basic</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">House Rent</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">M A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">F A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">T A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Gross Salary</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">deduction</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Advance</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Net salary</th>
+                                    <th style="border:1.5px solid #000; padding:7px 10px;">Remarks</th>
+                                </tr>
+                            </thead>
+                            <tbody id="summarySalaryBody">
+                                <!-- Populated via JS -->
+                            </tbody>
+                            <tfoot id="summarySalaryFoot" style="font-weight:bold; background:#f1f5f9;">
+                                <!-- Populated via JS -->
+                            </tfoot>
+                        </table>
+
+                        <!-- TABLE 2 HEADER: OVER TIME -->
+                        <div style="text-align:left; margin:18px 0 10px 0;">
+                            <div style="font-size:13.5px; font-weight:bold;">Over Time</div>
+                            <div style="font-size:14px; font-weight:bold; margin-top:2px;">
+                                For the month of <span id="summaryOtMonthTitle">OCTOBER 2026</span>
+                            </div>
+                        </div>
+
+                        <!-- TABLE 2: SECTION-WISE OVER TIME SUMMARY -->
+                        <table class="salary-data-table" id="summaryOtTable" style="width:100%; border-collapse:collapse; font-size:12px; text-align:right;">
+                            <thead>
+                                <tr style="background:#f8fafc; font-weight:bold; text-align:center;">
+                                    <th style="border:1.5px solid #000; padding:7px 8px;">Section</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Population</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Basic</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">House Rent</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">M A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">F A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">T A</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Over time</th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;"></th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;"></th>
+                                    <th style="border:1.5px solid #000; padding:7px 6px;">Total Over Time</th>
+                                    <th style="border:1.5px solid #000; padding:7px 10px;">Remarks</th>
+                                </tr>
+                            </thead>
+                            <tbody id="summaryOtBody">
+                                <!-- Populated via JS -->
+                            </tbody>
+                            <tfoot id="summaryOtFoot" style="font-weight:bold; background:#f1f5f9;">
+                                <!-- Populated via JS -->
+                            </tfoot>
+                        </table>
+                    </div>
+
+                    <!-- SIGNATURE BLOCK FOR FINAL SUMMARY SHEET -->
+                    <div class="salary-sheet-signatures" style="margin-top:45px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
                         <div>
                             <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
                             <span>Prepared By</span>
@@ -2846,7 +2943,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261207"></script>
+    <script src="/static/js/app.js?v=20261207b"></script>
 
     <!-- INDIVIDUAL MONTHLY ATTENDANCE MODAL (1-CLICK DETAIL) -->
     <div id="individualMonthlyAttModal" class="modal-overlay" onclick="closeIndividualMonthlyAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.7); z-index:99999; justify-content:center; align-items:center;">

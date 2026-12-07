@@ -901,7 +901,7 @@ def export_payroll_excel():
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = 'OT Sheet' if sheet_type == 'ot' else 'Salary Sheet'
+    ws.title = 'Final Summary' if sheet_type == 'summary' else ('OT Sheet' if sheet_type == 'ot' else 'Salary Sheet')
 
     # Page setup: A4 Landscape, Fit to 1 page wide
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
@@ -916,6 +916,194 @@ def export_payroll_excel():
     total_fill = PatternFill(start_color='E2E8F0', end_color='E2E8F0', fill_type='solid')
     payable_fill = PatternFill(start_color='DCFCE7', end_color='DCFCE7', fill_type='solid')
     ot_fill = PatternFill(start_color='FEF3C7', end_color='FEF3C7', fill_type='solid')
+
+    if sheet_type == 'summary':
+        order = ['Head Office', 'Factory staff', 'Poly', 'Cartoon', 'Crochet', 'Jacquard']
+        sec_groups = {}
+        for rec in records:
+            sec = re.sub(r'[\r\n]+', ' ', str(rec.get('section') or 'Other')).strip()
+            if sec not in sec_groups:
+                sec_groups[sec] = {
+                    'section': sec, 'pop': 0, 'basic': 0.0, 'house': 0.0,
+                    'ma': 0.0, 'fa': 0.0, 'ta': 0.0, 'gross': 0.0,
+                    'ded': 0.0, 'net': 0.0, 'ot_hrs': 0.0, 'ot_tk': 0.0
+                }
+            g = sec_groups[sec]
+            g['pop'] += 1
+            g['basic'] += float(rec.get('basic') or 0)
+            g['house'] += float(rec.get('house_rent') or 0)
+            g['ma'] += float(rec.get('medical') or 0)
+            g['fa'] += float(rec.get('fa') or 0)
+            g['ta'] += float(rec.get('ta') or 0)
+            g['gross'] += float(rec.get('gross') or 0)
+            g['ded'] += float(rec.get('absent_deduction') or 0)
+            g['net'] += float(rec.get('net_salary') or 0)
+            g['ot_hrs'] += float(rec.get('ot_hours') or 0)
+            g['ot_tk'] += float(rec.get('ot_amount') or 0)
+
+        def sec_sort_key(s):
+            s_low = s.lower()
+            for idx, o in enumerate(order):
+                if o.lower() == s_low:
+                    return (0, idx, s)
+            return (1, 0, s)
+
+        sorted_secs = sorted(sec_groups.keys(), key=sec_sort_key)
+
+        ws['A1'] = factory_name_en
+        ws['A1'].font = Font(name='Arial', size=13, bold=True)
+        ws['A2'] = factory_address
+        ws['A2'].font = Font(name='Arial', size=10)
+        ws['A3'] = 'Salary Sheet'
+        ws['A3'].font = Font(name='Arial', size=11, bold=True)
+        ws['A4'] = f'For the month of {month_title}'
+        ws['A4'].font = Font(name='Arial', size=11, bold=True)
+
+        sal_headers = ['Section', 'Population', 'Basic', 'House Rent', 'M A', 'F A', 'T A', 'Gross Salary', 'deduction', 'Advance', 'Net salary', 'Remarks']
+        r_h1 = 6
+        for c_idx, h in enumerate(sal_headers, start=1):
+            c = ws.cell(row=r_h1, column=c_idx, value=h)
+            c.font = Font(name='Arial', size=10, bold=True)
+            c.alignment = Alignment(horizontal='center', vertical='center')
+            c.fill = header_fill
+            c.border = border
+        ws.row_dimensions[r_h1].height = 22
+
+        cur_r = 7
+        t_pop = t_basic = t_house = t_ma = t_fa = t_ta = t_gross = t_ded = t_net = 0
+        for s_key in sorted_secs:
+            g = sec_groups[s_key]
+            b = round(g['basic'])
+            h_r = round(g['house'])
+            ma = round(g['ma'])
+            fa = round(g['fa'])
+            ta = round(g['ta'])
+            gr = round(g['gross'])
+            dd = round(g['ded'])
+            nt = round(g['net'])
+
+            t_pop += g['pop']
+            t_basic += b
+            t_house += h_r
+            t_ma += ma
+            t_fa += fa
+            t_ta += ta
+            t_gross += gr
+            t_ded += dd
+            t_net += nt
+
+            vals = [g['section'].upper(), g['pop'], b, h_r, ma, fa, ta, gr, dd if dd > 0 else '-', '-', nt, '']
+            for c_idx, v in enumerate(vals, start=1):
+                c = ws.cell(row=cur_r, column=c_idx, value=v)
+                c.font = Font(name='Arial', size=10, bold=(c_idx in (1, 11)))
+                c.border = border
+                c.alignment = Alignment(horizontal='left' if c_idx == 1 else 'right', vertical='center')
+                if isinstance(v, int) and c_idx >= 3:
+                    c.number_format = '#,##0'
+            ws.row_dimensions[cur_r].height = 20
+            cur_r += 1
+
+        # Table 1 Total
+        sal_tots = ['TOTAL', t_pop, t_basic, t_house, t_ma, t_fa, t_ta, t_gross, t_ded if t_ded > 0 else '-', '-', t_net, '']
+        for c_idx, v in enumerate(sal_tots, start=1):
+            c = ws.cell(row=cur_r, column=c_idx, value=v)
+            c.font = Font(name='Arial', size=10, bold=True)
+            c.fill = total_fill
+            c.border = border
+            c.alignment = Alignment(horizontal='left' if c_idx == 1 else 'right', vertical='center')
+            if isinstance(v, int) and c_idx >= 3:
+                c.number_format = '#,##0'
+        ws.row_dimensions[cur_r].height = 22
+        cur_r += 2
+
+        # Table 2 Header
+        ws.cell(row=cur_r, column=1, value='Over Time').font = Font(name='Arial', size=11, bold=True)
+        cur_r += 1
+        ws.cell(row=cur_r, column=1, value=f'For the month of {month_title}').font = Font(name='Arial', size=11, bold=True)
+        cur_r += 2
+
+        ot_headers = ['Section', 'Population', 'Basic', 'House Rent', 'M A', 'F A', 'T A', 'Over time', '', '', 'Total Over Time', 'Remarks']
+        for c_idx, h in enumerate(ot_headers, start=1):
+            c = ws.cell(row=cur_r, column=c_idx, value=h)
+            c.font = Font(name='Arial', size=10, bold=True)
+            c.alignment = Alignment(horizontal='center', vertical='center')
+            c.fill = header_fill
+            c.border = border
+        ws.row_dimensions[cur_r].height = 22
+        cur_r += 1
+
+        ot_allowed = {'cartoon', 'catoon', 'poly', 'crochet', 'jacquard'}
+        ot_pop = ot_basic = ot_house = ot_ma = ot_fa = ot_ta = ot_hrs = ot_tk = 0
+        for s_key in sorted_secs:
+            if s_key.lower().strip() not in ot_allowed:
+                continue
+            g = sec_groups[s_key]
+            b = round(g['basic'])
+            h_r = round(g['house'])
+            ma = round(g['ma'])
+            fa = round(g['fa'])
+            ta = round(g['ta'])
+            oh = round(g['ot_hrs'], 1)
+            otk = round(g['ot_tk'])
+
+            ot_pop += g['pop']
+            ot_basic += b
+            ot_house += h_r
+            ot_ma += ma
+            ot_fa += fa
+            ot_ta += ta
+            ot_hrs += oh
+            ot_tk += otk
+
+            vals = [g['section'].upper(), g['pop'], b, h_r, ma, fa, ta, oh if oh > 0 else '-', '', '', otk if otk > 0 else '-', '']
+            for c_idx, v in enumerate(vals, start=1):
+                c = ws.cell(row=cur_r, column=c_idx, value=v)
+                c.font = Font(name='Arial', size=10, bold=(c_idx in (1, 11)))
+                c.border = border
+                c.alignment = Alignment(horizontal='left' if c_idx == 1 else 'right', vertical='center')
+                if isinstance(v, int) and c_idx >= 3:
+                    c.number_format = '#,##0'
+            ws.row_dimensions[cur_r].height = 20
+            cur_r += 1
+
+        ot_tots = ['TOTAL', ot_pop, ot_basic, ot_house, ot_ma, ot_fa, ot_ta, round(ot_hrs, 1), '-', '', ot_tk, '']
+        for c_idx, v in enumerate(ot_tots, start=1):
+            c = ws.cell(row=cur_r, column=c_idx, value=v)
+            c.font = Font(name='Arial', size=10, bold=True)
+            c.fill = total_fill
+            c.border = border
+            c.alignment = Alignment(horizontal='left' if c_idx == 1 else 'right', vertical='center')
+            if isinstance(v, int) and c_idx >= 3:
+                c.number_format = '#,##0'
+        ws.row_dimensions[cur_r].height = 22
+        cur_r += 1
+
+        grand_total = t_net + ot_tk
+        c_lbl = ws.cell(row=cur_r, column=8, value='Total')
+        c_lbl.font = Font(name='Arial', size=11, bold=True)
+        c_lbl.alignment = Alignment(horizontal='center', vertical='center')
+        c_lbl.border = border
+        c_val = ws.cell(row=cur_r, column=11, value=grand_total)
+        c_val.font = Font(name='Arial', size=11, bold=True)
+        c_val.fill = payable_fill
+        c_val.border = border
+        c_val.number_format = '#,##0'
+        ws.row_dimensions[cur_r].height = 24
+
+        widths = {1: 16, 2: 11, 3: 12, 4: 12, 5: 10, 6: 10, 7: 10, 8: 13, 9: 11, 10: 10, 11: 15, 12: 14}
+        for c_idx, w in widths.items():
+            ws.column_dimensions[get_column_letter(c_idx)].width = w
+
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        safe_month = re.sub(r'[^A-Za-z0-9_-]+', '_', month_title)
+        return send_file(
+            out,
+            as_attachment=True,
+            download_name=f'Final_Summary_Sheet_{safe_month}.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
 
     if sheet_type == 'ot':
         total_cols = 17

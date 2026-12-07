@@ -1840,47 +1840,47 @@ let displayedPayrollRecords = [];
 let currentPayrollSubTab = 'salary';
 
 function switchPayrollSubTab(tabName) {
-    currentPayrollSubTab = (tabName === 'ot') ? 'ot' : 'salary';
+    currentPayrollSubTab = (tabName === 'ot' || tabName === 'summary') ? tabName : 'salary';
     const salArea = document.getElementById('salarySheetPrintArea');
     const otArea = document.getElementById('otSheetPrintArea');
+    const sumArea = document.getElementById('summarySheetPrintArea');
+
     const btnSal = document.getElementById('btnPaySubSalary');
     const btnOt = document.getElementById('btnPaySubOT');
+    const btnSum = document.getElementById('btnPaySubSummary');
 
-    if (currentPayrollSubTab === 'ot') {
-        if (salArea) salArea.style.display = 'none';
-        if (otArea) otArea.style.display = 'block';
-        if (btnOt) {
-            btnOt.style.background = '#d97706';
-            btnOt.style.color = '#ffffff';
-            btnOt.style.border = 'none';
-        }
-        if (btnSal) {
-            btnSal.style.background = '#f1f5f9';
-            btnSal.style.color = '#1e293b';
-            btnSal.style.border = '1px solid #cbd5e1';
-        }
-    } else {
-        if (salArea) salArea.style.display = 'block';
-        if (otArea) otArea.style.display = 'none';
-        if (btnSal) {
-            btnSal.style.background = '#1d4ed8';
-            btnSal.style.color = '#ffffff';
-            btnSal.style.border = 'none';
-        }
-        if (btnOt) {
-            btnOt.style.background = '#f1f5f9';
-            btnOt.style.color = '#1e293b';
-            btnOt.style.border = '1px solid #cbd5e1';
-        }
-    }
+    const resetBtn = (btn) => {
+        if (!btn) return;
+        btn.style.background = '#f1f5f9';
+        btn.style.color = '#1e293b';
+        btn.style.border = '1px solid #cbd5e1';
+    };
+    const activeBtn = (btn, bg) => {
+        if (!btn) return;
+        btn.style.background = bg;
+        btn.style.color = '#ffffff';
+        btn.style.border = 'none';
+    };
+
+    if (salArea) salArea.style.display = (currentPayrollSubTab === 'salary') ? 'block' : 'none';
+    if (otArea) otArea.style.display = (currentPayrollSubTab === 'ot') ? 'block' : 'none';
+    if (sumArea) sumArea.style.display = (currentPayrollSubTab === 'summary') ? 'block' : 'none';
+
+    resetBtn(btnSal);
+    resetBtn(btnOt);
+    resetBtn(btnSum);
+
+    if (currentPayrollSubTab === 'ot') activeBtn(btnOt, '#d97706');
+    else if (currentPayrollSubTab === 'summary') activeBtn(btnSum, '#059669');
+    else activeBtn(btnSal, '#1d4ed8');
 }
 
 function syncSalaryMonthTitle(val) {
     const upper = (val || '').trim().toUpperCase();
-    const monthTitle = document.getElementById('salarySheetMonthTitle');
-    const otMonthTitle = document.getElementById('otSheetMonthTitle');
-    if (monthTitle) monthTitle.innerText = upper;
-    if (otMonthTitle) otMonthTitle.innerText = upper;
+    ['salarySheetMonthTitle', 'otSheetMonthTitle', 'summarySheetMonthTitle', 'summaryOtMonthTitle'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = upper;
+    });
 }
 
 function onAttendanceFileSelected(input) {
@@ -2352,7 +2352,177 @@ function renderPayrollTable(records, monthStr, updateSections = true) {
         }
     }
 
+    renderPayrollSummarySheet(records, displayMonth);
     updatePayrollCounters(records, totGross, totOtHours, totOtTk, totDed, totNet, totPayable);
+}
+
+function renderPayrollSummarySheet(records, monthStr) {
+    const salBody = document.getElementById('summarySalaryBody');
+    const salFoot = document.getElementById('summarySalaryFoot');
+    const otBody = document.getElementById('summaryOtBody');
+    const otFoot = document.getElementById('summaryOtFoot');
+    if (!salBody || !otBody) return;
+
+    const sumMonthEl = document.getElementById('summarySheetMonthTitle');
+    const sumOtMonthEl = document.getElementById('summaryOtMonthTitle');
+    if (monthStr) {
+        if (sumMonthEl) sumMonthEl.innerText = monthStr.toUpperCase();
+        if (sumOtMonthEl) sumOtMonthEl.innerText = monthStr.toUpperCase();
+    }
+
+    if (!records || records.length === 0) {
+        salBody.innerHTML = `<tr><td colspan="12" style="padding:18px; text-align:center; color:#64748b; border:1px solid #000;">কোনো ডাটা পাওয়া যায়নি।</td></tr>`;
+        otBody.innerHTML = `<tr><td colspan="12" style="padding:18px; text-align:center; color:#64748b; border:1px solid #000;">কোনো ডাটা পাওয়া যায়নি।</td></tr>`;
+        if (salFoot) salFoot.innerHTML = '';
+        if (otFoot) otFoot.innerHTML = '';
+        return;
+    }
+
+    // Group by section cleanly
+    const order = ['Head Office', 'Factory staff', 'Poly', 'Cartoon', 'Crochet', 'Jacquard'];
+    const secGroups = {};
+    records.forEach(r => {
+        const sec = (r.section || 'Other').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!secGroups[sec]) {
+            secGroups[sec] = {
+                section: sec, pop: 0, basic: 0, house: 0, ma: 0, fa: 0, ta: 0,
+                gross: 0, ded: 0, net: 0, otHrs: 0, otTk: 0
+            };
+        }
+        const g = secGroups[sec];
+        g.pop += 1;
+        g.basic += Number(r.basic) || 0;
+        g.house += Number(r.house_rent) || 0;
+        g.ma += Number(r.medical) || 0;
+        g.fa += Number(r.fa) || 0;
+        g.ta += Number(r.ta) || 0;
+        g.gross += Number(r.gross) || 0;
+        g.ded += Number(r.absent_deduction) || 0;
+        g.net += Number(r.net_salary) || 0;
+        g.otHrs += Number(r.ot_hours) || 0;
+        g.otTk += Number(r.ot_amount) || 0;
+    });
+
+    const sortedKeys = Object.keys(secGroups).sort((a, b) => {
+        const ia = order.findIndex(x => x.toLowerCase() === a.toLowerCase());
+        const ib = order.findIndex(x => x.toLowerCase() === b.toLowerCase());
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.localeCompare(b);
+    });
+
+    let tPop = 0, tBasic = 0, tHouse = 0, tMa = 0, tFa = 0, tTa = 0, tGross = 0, tDed = 0, tNet = 0;
+    let salRowsHtml = '';
+    sortedKeys.forEach(k => {
+        const g = secGroups[k];
+        tPop += g.pop;
+        tBasic += Math.round(g.basic);
+        tHouse += Math.round(g.house);
+        tMa += Math.round(g.ma);
+        tFa += Math.round(g.fa);
+        tTa += Math.round(g.ta);
+        tGross += Math.round(g.gross);
+        tDed += Math.round(g.ded);
+        tNet += Math.round(g.net);
+
+        salRowsHtml += `
+            <tr>
+                <td style="border:1px solid #000; padding:5px 8px; text-align:left; font-weight:600;">${g.section.toUpperCase()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${g.pop}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.basic).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.house).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.ma).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.fa).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.ta).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px; font-weight:600;">${Math.round(g.gross).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.ded) > 0 ? Math.round(g.ded).toLocaleString() : '-'}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">-</td>
+                <td style="border:1px solid #000; padding:5px 6px; font-weight:600;">${Math.round(g.net).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 8px;"></td>
+            </tr>
+        `;
+    });
+    salBody.innerHTML = salRowsHtml;
+    if (salFoot) {
+        salFoot.innerHTML = `
+            <tr style="background:#f1f5f9; font-weight:bold;">
+                <td style="border:1.5px solid #000; padding:6px 8px; text-align:left;">TOTAL</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tPop}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tBasic.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tHouse.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tMa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tFa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tTa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tGross.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${tDed > 0 ? tDed.toLocaleString() : '-'}</td>
+                <td style="border:1.5px solid #000; padding:6px;">-</td>
+                <td style="border:1.5px solid #000; padding:6px; font-size:13px;">${tNet.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;"></td>
+            </tr>
+        `;
+    }
+
+    // Table 2: OT Summary (Only Cartoon, Poly, Crochet, Jacquard)
+    const otKeys = sortedKeys.filter(k => isOtAllowedSection(k));
+    let otPop = 0, otBasic = 0, otHouse = 0, otMa = 0, otFa = 0, otTa = 0, otHrs = 0, otTk = 0;
+    let otRowsHtml = '';
+    otKeys.forEach(k => {
+        const g = secGroups[k];
+        otPop += g.pop;
+        otBasic += Math.round(g.basic);
+        otHouse += Math.round(g.house);
+        otMa += Math.round(g.ma);
+        otFa += Math.round(g.fa);
+        otTa += Math.round(g.ta);
+        otHrs += g.otHrs;
+        otTk += Math.round(g.otTk);
+
+        otRowsHtml += `
+            <tr>
+                <td style="border:1px solid #000; padding:5px 8px; text-align:left; font-weight:600;">${g.section.toUpperCase()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${g.pop}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.basic).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.house).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.ma).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.fa).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px;">${Math.round(g.ta).toLocaleString()}</td>
+                <td style="border:1px solid #000; padding:5px 6px; font-weight:600;">${g.otHrs > 0 ? g.otHrs.toLocaleString() : '-'}</td>
+                <td style="border:1px solid #000; padding:5px 6px;"></td>
+                <td style="border:1px solid #000; padding:5px 6px;"></td>
+                <td style="border:1px solid #000; padding:5px 6px; font-weight:600;">${Math.round(g.otTk) > 0 ? Math.round(g.otTk).toLocaleString() : '-'}</td>
+                <td style="border:1px solid #000; padding:5px 8px;"></td>
+            </tr>
+        `;
+    });
+    otBody.innerHTML = otRowsHtml;
+
+    const grandTotal = tNet + otTk;
+    if (otFoot) {
+        otFoot.innerHTML = `
+            <tr style="background:#f1f5f9; font-weight:bold;">
+                <td style="border:1.5px solid #000; padding:6px 8px; text-align:left;">TOTAL</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otPop}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otBasic.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otHouse.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otMa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otFa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otTa.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">${otHrs.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;">-</td>
+                <td style="border:1.5px solid #000; padding:6px;"></td>
+                <td style="border:1.5px solid #000; padding:6px; font-size:13px;">${otTk.toLocaleString()}</td>
+                <td style="border:1.5px solid #000; padding:6px;"></td>
+            </tr>
+            <tr style="background:#dcfce7; font-weight:bold; font-size:13.5px;">
+                <td colspan="7" style="border:none; padding:10px 6px;"></td>
+                <td style="border:1.5px solid #000; padding:8px 6px; text-align:center; background:#f8fafc;">Total</td>
+                <td colspan="2" style="border:none; padding:10px 6px;"></td>
+                <td style="border:1.5px solid #000; padding:8px 6px; color:#14532d;">${grandTotal.toLocaleString()}</td>
+                <td style="border:none; padding:10px 6px;"></td>
+            </tr>
+        `;
+    }
 }
 
 // EDIT PAYROLL MODAL FUNCTIONS
@@ -2551,7 +2721,9 @@ async function exportPayrollToExcel() {
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement('a');
         const safeMonth = monthTitle.replace(/\s+/g, '_');
-        const prefix = (currentPayrollSubTab === 'ot') ? 'OT_Sheet' : 'Salary_Sheet';
+        const prefix = (currentPayrollSubTab === 'ot')
+            ? 'OT_Sheet'
+            : (currentPayrollSubTab === 'summary' ? 'Final_Summary_Sheet' : 'Salary_Sheet');
         link.href = url;
         link.download = `${prefix}_${safeMonth}.xlsx`;
         document.body.appendChild(link);
@@ -2583,8 +2755,14 @@ function printSalarySheetOnly() {
     const margin = document.getElementById('salaryPageMargin')?.value || '6mm';
     const fontSize = document.getElementById('salaryPageFontSize')?.value || '9.5px';
 
-    const activeAreaId = (currentPayrollSubTab === 'ot') ? 'otSheetPrintArea' : 'salarySheetPrintArea';
-    const hiddenAreaId = (currentPayrollSubTab === 'ot') ? 'salarySheetPrintArea' : 'otSheetPrintArea';
+    const activeAreaId = (currentPayrollSubTab === 'ot')
+        ? 'otSheetPrintArea'
+        : (currentPayrollSubTab === 'summary' ? 'summarySheetPrintArea' : 'salarySheetPrintArea');
+    const allAreas = ['salarySheetPrintArea', 'otSheetPrintArea', 'summarySheetPrintArea'];
+    const hiddenSelectors = allAreas
+        .filter(id => id !== activeAreaId)
+        .map(id => `body.print-salary-only #${id}`)
+        .join(',\n            ');
 
     let styleEl = document.getElementById('salaryPrintPageStyle');
     if (!styleEl) {
@@ -2608,7 +2786,7 @@ function printSalarySheetOnly() {
             body.print-salary-only #tab-14 .payroll-config-card,
             body.print-salary-only #tab-14 .payroll-summary-grid,
             body.print-salary-only #tab-14 .payroll-filter-bar,
-            body.print-salary-only #${hiddenAreaId},
+            ${hiddenSelectors},
             body.print-salary-only .no-print {
                 display: none !important;
             }
