@@ -2112,6 +2112,16 @@
                     </div>
                 </div>
 
+                <!-- SALARY vs OT SHEET SUB-TAB SWITCHER -->
+                <div class="no-print" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:12px;">
+                    <button type="button" class="btn" id="btnPaySubSalary" onclick="switchPayrollSubTab('salary')" style="background:#1d4ed8; color:white; font-weight:bold; padding:9px 22px; border-radius:6px; border:none; cursor:pointer; font-size:13.5px;">
+                        💵 স্যালারি শিট (Salary Sheet)
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btnPaySubOT" onclick="switchPayrollSubTab('ot')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
+                        ⏱️ ওভারটাইম শিট (OT Sheet - Cartoon, Poly, Crochet, Jacquard)
+                    </button>
+                </div>
+
                 <!-- SALARY SHEET DOCUMENT FOR PRINTING & DISPLAY -->
                 <div class="salary-sheet-paper" id="salarySheetPrintArea">
                     <div class="salary-print-header" style="text-align:center; margin-bottom:15px;">
@@ -2141,9 +2151,7 @@
                                     <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">Gross</th>
                                     <th colspan="5" style="border:1px solid #94a3b8; padding:3px 2px;">Attendance Days</th>
                                     <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 4px;">Abs. Ded</th>
-                                    <th colspan="3" style="border:1px solid #94a3b8; padding:3px 2px;">Over Time</th>
-                                    <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; font-weight:bold;">Net Salary</th>
-                                    <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; font-weight:bold; background:#dcfce7; color:#14532d;">Total Payable</th>
+                                    <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; font-weight:bold; background:#dcfce7; color:#14532d;">Net Salary</th>
                                     <th rowspan="2" class="no-print" style="border:1px solid #94a3b8; padding:5px 4px;">Action</th>
                                     <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 12px;">Signature / Thumb</th>
                                 </tr>
@@ -2153,14 +2161,11 @@
                                     <th style="border:1px solid #94a3b8; padding:3px 3px;">L</th>
                                     <th style="border:1px solid #94a3b8; padding:3px 3px;">H</th>
                                     <th style="border:1px solid #94a3b8; padding:3px 3px;">Pay</th>
-                                    <th style="border:1px solid #94a3b8; padding:3px 3px;">Hrs</th>
-                                    <th style="border:1px solid #94a3b8; padding:3px 3px;">Rate</th>
-                                    <th style="border:1px solid #94a3b8; padding:3px 3px;">OT Tk</th>
                                 </tr>
                             </thead>
                             <tbody id="salaryTableBody">
                                 <tr>
-                                    <td colspan="23" style="padding:25px; color:#64748b; font-size:13px; border:1px solid #cbd5e1;">
+                                    <td colspan="21" style="padding:25px; color:#64748b; font-size:13px; border:1px solid #cbd5e1;">
                                         কোনো স্যালারি শিট ডাটা লোড করা নেই। <b>"সকল কর্মীর স্যালারি দেখুন"</b> বাটনে চাপ দিন।
                                     </td>
                                 </tr>
@@ -2172,6 +2177,75 @@
                     </div>
 
                     <!-- SIGNATURE BLOCK FOR SALARY SHEET -->
+                    <div class="salary-sheet-signatures" style="margin-top:40px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Prepared By</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Checked By (HR)</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Accounts Manager</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Managing Director</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- OVERTIME (OT) SHEET DOCUMENT FOR PRINTING & DISPLAY -->
+                <div class="salary-sheet-paper" id="otSheetPrintArea" style="display:none;">
+                    <div class="salary-print-header" style="text-align:center; margin-bottom:15px;">
+                        <h2 class="printFactoryNameEn" style="font-size:20px; margin:0; text-transform:uppercase;">FAIR POLY LTD.</h2>
+                        <h3 class="printFactoryNameBn" style="font-size:16px; margin:2px 0 0 0;">ফেয়ার পলি লিঃ</h3>
+                        <p class="printFactoryAddress" style="font-size:12px; margin:2px 0; color:#555;">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                        <h4 style="margin:6px 0 0 0; font-size:15px; font-weight:bold; text-decoration:underline;">
+                            OVER TIME (OT) SHEET FOR THE MONTH OF <span id="otSheetMonthTitle">OCTOBER 2026</span>
+                        </h4>
+                    </div>
+
+                    <div style="overflow-x:auto;">
+                        <table class="salary-data-table" id="otDataTable" style="width:100%; border-collapse:collapse; font-size:11px; text-align:center;">
+                            <thead>
+                                <tr style="background:#f1f5f9; font-weight:bold;">
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">SL No</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">Card No</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 8px; text-align:left;">Name Employee</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 5px;">Date of Join</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 5px;">Section</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 6px;">Designation</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">Grade</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">Basic</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">House Rent</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">M A</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">T A</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 4px;">F A</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 5px;">Gross Salary</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 5px;">Over Time</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 5px;">OT Rate</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 6px; background:#fef3c7; color:#92400e;">OT TAKA</th>
+                                    <th class="no-print" style="border:1px solid #94a3b8; padding:6px 4px;">Action</th>
+                                    <th style="border:1px solid #94a3b8; padding:6px 14px;">Sign</th>
+                                </tr>
+                            </thead>
+                            <tbody id="otTableBody">
+                                <tr>
+                                    <td colspan="18" style="padding:25px; color:#64748b; font-size:13px; border:1px solid #cbd5e1;">
+                                        কোনো ওভারটাইম শিট ডাটা লোড করা নেই।
+                                    </td>
+                                </tr>
+                            </tbody>
+                            <tfoot id="otTableFoot" style="display:none; font-weight:bold; background:#e2e8f0;">
+                                <!-- Will be rendered via JS -->
+                            </tfoot>
+                        </table>
+                    </div>
+
+                    <!-- SIGNATURE BLOCK FOR OT SHEET -->
                     <div class="salary-sheet-signatures" style="margin-top:40px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
                         <div>
                             <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>

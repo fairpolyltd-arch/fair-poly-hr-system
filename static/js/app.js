@@ -1837,12 +1837,50 @@ function printAllDocuments() {
 
 let currentPayrollRecords = [];
 let displayedPayrollRecords = [];
+let currentPayrollSubTab = 'salary';
+
+function switchPayrollSubTab(tabName) {
+    currentPayrollSubTab = (tabName === 'ot') ? 'ot' : 'salary';
+    const salArea = document.getElementById('salarySheetPrintArea');
+    const otArea = document.getElementById('otSheetPrintArea');
+    const btnSal = document.getElementById('btnPaySubSalary');
+    const btnOt = document.getElementById('btnPaySubOT');
+
+    if (currentPayrollSubTab === 'ot') {
+        if (salArea) salArea.style.display = 'none';
+        if (otArea) otArea.style.display = 'block';
+        if (btnOt) {
+            btnOt.style.background = '#d97706';
+            btnOt.style.color = '#ffffff';
+            btnOt.style.border = 'none';
+        }
+        if (btnSal) {
+            btnSal.style.background = '#f1f5f9';
+            btnSal.style.color = '#1e293b';
+            btnSal.style.border = '1px solid #cbd5e1';
+        }
+    } else {
+        if (salArea) salArea.style.display = 'block';
+        if (otArea) otArea.style.display = 'none';
+        if (btnSal) {
+            btnSal.style.background = '#1d4ed8';
+            btnSal.style.color = '#ffffff';
+            btnSal.style.border = 'none';
+        }
+        if (btnOt) {
+            btnOt.style.background = '#f1f5f9';
+            btnOt.style.color = '#1e293b';
+            btnOt.style.border = '1px solid #cbd5e1';
+        }
+    }
+}
 
 function syncSalaryMonthTitle(val) {
+    const upper = (val || '').trim().toUpperCase();
     const monthTitle = document.getElementById('salarySheetMonthTitle');
-    if (monthTitle) {
-        monthTitle.innerText = (val || '').trim().toUpperCase();
-    }
+    const otMonthTitle = document.getElementById('otSheetMonthTitle');
+    if (monthTitle) monthTitle.innerText = upper;
+    if (otMonthTitle) otMonthTitle.innerText = upper;
 }
 
 function onAttendanceFileSelected(input) {
@@ -2076,16 +2114,25 @@ function resetPayrollFilter() {
     renderPayrollTable(currentPayrollRecords, monthStr, false);
 }
 
+function isOtAllowedSection(sec) {
+    const s = String(sec || '').toLowerCase().trim();
+    return ['cartoon', 'catoon', 'poly', 'crochet', 'jacquard'].includes(s);
+}
+
 function renderPayrollTable(records, monthStr, updateSections = true) {
     displayedPayrollRecords = records || [];
     const tbody = document.getElementById('salaryTableBody');
     const tfoot = document.getElementById('salaryTableFoot');
+    const otBody = document.getElementById('otTableBody');
+    const otFoot = document.getElementById('otTableFoot');
     const monthTitle = document.getElementById('salarySheetMonthTitle');
+    const otMonthTitle = document.getElementById('otSheetMonthTitle');
 
     const editedMonth = document.getElementById('payrollMonthInput')?.value?.trim();
     const displayMonth = editedMonth || monthStr;
-    if (monthTitle && displayMonth) {
-        monthTitle.innerText = displayMonth.toUpperCase();
+    if (displayMonth) {
+        if (monthTitle) monthTitle.innerText = displayMonth.toUpperCase();
+        if (otMonthTitle) otMonthTitle.innerText = displayMonth.toUpperCase();
     }
 
     if (updateSections) {
@@ -2095,9 +2142,11 @@ function renderPayrollTable(records, monthStr, updateSections = true) {
     if (!tbody) return;
 
     if (!records || records.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="23" style="padding:25px; color:#64748b; font-size:13px; text-align:center;">কোনো স্যালারি শিট ডাটা পাওয়া যায়নি বা ফিল্টারের সাথে মিলেনি।</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="21" style="padding:25px; color:#64748b; font-size:13px; text-align:center;">কোনো স্যালারি শিট ডাটা পাওয়া যায়নি বা ফিল্টারের সাথে মিলেনি।</td></tr>`;
         if (tfoot) tfoot.style.display = 'none';
-        updatePayrollCounters([], 0, 0, 0, 0, 0);
+        if (otBody) otBody.innerHTML = `<tr><td colspan="18" style="padding:25px; color:#64748b; font-size:13px; text-align:center;">কোনো ওভারটাইম শিট ডাটা পাওয়া যায়নি।</td></tr>`;
+        if (otFoot) otFoot.style.display = 'none';
+        updatePayrollCounters([], 0, 0, 0, 0, 0, 0);
         return;
     }
 
@@ -2152,11 +2201,7 @@ function renderPayrollTable(records, monthStr, updateSections = true) {
                 <td style="border:1px solid #cbd5e1; padding:4px 2px;">${r.holiday_days}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 2px; font-weight:600;">${r.payable_days}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px; ${ded > 0 ? 'color:#b91c1c; font-weight:bold;' : ''}">৳ ${Math.round(ded).toLocaleString()}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 2px; font-weight:600; color:#1d4ed8;">${otH}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 2px; font-size:10px;">${r.ot_rate}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:#1d4ed8;">৳ ${Math.round(otTk).toLocaleString()}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 6px; font-weight:bold; font-size:11px; color:#0f172a;">৳ ${Math.round(net).toLocaleString()}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 6px; font-weight:bold; font-size:12px; color:#14532d; background:#f0fdf4;">৳ ${Math.round(payable).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px 6px; font-weight:bold; font-size:12px; color:#14532d; background:#f0fdf4;">৳ ${Math.round(net).toLocaleString()}</td>
                 <td class="no-print" style="border:1px solid #cbd5e1; padding:3px 4px; white-space:nowrap;">
                     <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px; font-size:11px; font-weight:600; cursor:pointer;" onclick="openEditPayrollModal('${rowId}')" title="বেতন ও দিন এডিট করুন">✏️ এডিট</button>
                     <button type="button" class="btn btn-sm" style="background:#16a34a; color:white; border:none; padding:2px 7px; font-size:11px; margin-left:3px; cursor:pointer; border-radius:3px; font-weight:600;" onclick="syncIndividualPayrollFromAtt('${r.emp_id}', '${monthStr}')" title="বায়োমেট্রিক হাজিরা থেকে এই কর্মীর সেলারি ইনপুট করুন">🔄 সিঙ্ক</button>
@@ -2180,15 +2225,82 @@ function renderPayrollTable(records, monthStr, updateSections = true) {
                 <td style="border:1px solid #94a3b8; padding:6px 4px; color:#0f172a;">৳ ${Math.round(totGross).toLocaleString()}</td>
                 <td colspan="5" style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
                 <td style="border:1px solid #94a3b8; padding:6px 4px; color:#991b1b;">৳ ${Math.round(totDed).toLocaleString()}</td>
-                <td style="border:1px solid #94a3b8; padding:6px 2px; color:#1e40af;">${totOtHours.toFixed(1)}</td>
-                <td style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
-                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#1e40af;">৳ ${Math.round(totOtTk).toLocaleString()}</td>
-                <td style="border:1px solid #94a3b8; padding:6px 6px; color:#0f172a; font-size:12px;">৳ ${Math.round(totNet).toLocaleString()}</td>
-                <td style="border:1px solid #94a3b8; padding:6px 6px; color:#14532d; font-size:13px; background:#dcfce7;">৳ ${Math.round(totPayable).toLocaleString()}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 6px; color:#14532d; font-size:13px; background:#dcfce7;">৳ ${Math.round(totNet).toLocaleString()}</td>
                 <td class="no-print" style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
                 <td style="border:1px solid #94a3b8; padding:6px;">-</td>
             </tr>
         `;
+    }
+
+    // Render Separate OT Sheet (Only Cartoon, Poly, Crochet, Jacquard)
+    if (otBody) {
+        const otRecords = records.filter(r => isOtAllowedSection(r.section));
+        if (otRecords.length === 0) {
+            otBody.innerHTML = `<tr><td colspan="18" style="padding:25px; color:#64748b; font-size:13px; text-align:center;">ওভারটাইম প্রযোজ্য সেকশন (Cartoon, Poly, Crochet, Jacquard)-এর কোনো কর্মী পাওয়া যায়নি।</td></tr>`;
+            if (otFoot) otFoot.style.display = 'none';
+        } else {
+            let otTotBasic = 0, otTotHouse = 0, otTotGross = 0, otTotHrs = 0, otTotTkSum = 0;
+            let otHtml = '';
+            otRecords.forEach((r, idx) => {
+                const basic = Number(r.basic) || 0;
+                const house = Number(r.house_rent) || 0;
+                const gross = Number(r.gross) || 0;
+                const otH = Number(r.ot_hours) || 0;
+                const otTk = Number(r.ot_amount) || 0;
+                const rowId = r.id || r.emp_id;
+
+                otTotBasic += basic;
+                otTotHouse += house;
+                otTotGross += gross;
+                otTotHrs += otH;
+                otTotTkSum += otTk;
+
+                otHtml += `
+                    <tr style="border-bottom:1px solid #cbd5e1; ${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">
+                        <td style="border:1px solid #cbd5e1; padding:4px 3px;">${idx + 1}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600;">${r.emp_id}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:left; font-weight:500;">${r.name}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${r.joining_date || ''}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${r.section}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${r.designation}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 3px;">${r.grade}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${Math.round(basic).toLocaleString()}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${Math.round(house).toLocaleString()}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 3px;">${r.medical}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 3px;">${r.ta}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 3px;">${r.fa}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600;">${Math.round(gross).toLocaleString()}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:#1d4ed8;">${otH}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 4px;">${r.ot_rate}</td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 6px; font-weight:bold; color:#92400e; background:#fefce8;">৳ ${Math.round(otTk).toLocaleString()}</td>
+                        <td class="no-print" style="border:1px solid #cbd5e1; padding:3px 4px; white-space:nowrap;">
+                            <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px; font-size:11px; font-weight:600; cursor:pointer;" onclick="openEditPayrollModal('${rowId}')" title="ওভারটাইম এডিট করুন">✏️ এডিট</button>
+                            <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:2px 7px; font-size:11px; margin-left:3px; cursor:pointer; border-radius:3px; font-weight:600;" onclick="openIndividualMonthlyAttModal('${r.emp_id}', '${monthStr}')" title="হাজিরা দেখুন">👁️ হাজিরা</button>
+                        </td>
+                        <td style="border:1px solid #cbd5e1; padding:4px 10px;"></td>
+                    </tr>
+                `;
+            });
+            otBody.innerHTML = otHtml;
+
+            if (otFoot) {
+                otFoot.style.display = 'table-footer-group';
+                otFoot.innerHTML = `
+                    <tr style="background:#e2e8f0; font-weight:bold; border-top:2px solid #64748b;">
+                        <td colspan="7" style="border:1px solid #94a3b8; padding:6px; text-align:right;">সর্বমোট (OT Total - ${otRecords.length} জন):</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 4px;">৳ ${Math.round(otTotBasic).toLocaleString()}</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 4px;">৳ ${Math.round(otTotHouse).toLocaleString()}</td>
+                        <td colspan="3" style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 4px;">৳ ${Math.round(otTotGross).toLocaleString()}</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 4px; color:#1e40af;">${otTotHrs.toFixed(1)}</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
+                        <td style="border:1px solid #94a3b8; padding:6px 6px; color:#92400e; font-size:13px; background:#fef3c7;">৳ ${Math.round(otTotTkSum).toLocaleString()}</td>
+                        <td class="no-print" style="border:1px solid #94a3b8; padding:6px 2px;">-</td>
+                        <td style="border:1px solid #94a3b8; padding:6px;">-</td>
+                    </tr>
+                `;
+            }
+        }
     }
 
     updatePayrollCounters(records, totGross, totOtHours, totOtTk, totDed, totNet, totPayable);
@@ -2352,12 +2464,16 @@ function updatePayrollCounters(records, totGross, totOtHours, totOtTk, totDed, t
 }
 
 async function exportPayrollToExcel() {
-    const recordsToExport = (displayedPayrollRecords && displayedPayrollRecords.length > 0)
+    let recordsToExport = (displayedPayrollRecords && displayedPayrollRecords.length > 0)
         ? displayedPayrollRecords
         : currentPayrollRecords;
 
+    if (currentPayrollSubTab === 'ot') {
+        recordsToExport = recordsToExport.filter(r => isOtAllowedSection(r.section));
+    }
+
     if (!recordsToExport || recordsToExport.length === 0) {
-        alert('ডাউনলোড করার মতো কোনো স্যালারি ডাটা পাওয়া যায়নি!');
+        alert('ডাউনলোড করার মতো কোনো ডাটা পাওয়া যায়নি!');
         return;
     }
 
@@ -2372,6 +2488,7 @@ async function exportPayrollToExcel() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 records: recordsToExport,
+                sheet_type: currentPayrollSubTab,
                 month_title: monthTitle,
                 factory_name_en: factoryNameEn,
                 factory_name_bn: factoryNameBn,
@@ -2385,8 +2502,9 @@ async function exportPayrollToExcel() {
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement('a');
         const safeMonth = monthTitle.replace(/\s+/g, '_');
+        const prefix = (currentPayrollSubTab === 'ot') ? 'OT_Sheet' : 'Salary_Sheet';
         link.href = url;
-        link.download = `Salary_Sheet_${safeMonth}.xlsx`;
+        link.download = `${prefix}_${safeMonth}.xlsx`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -2416,6 +2534,9 @@ function printSalarySheetOnly() {
     const margin = document.getElementById('salaryPageMargin')?.value || '6mm';
     const fontSize = document.getElementById('salaryPageFontSize')?.value || '9.5px';
 
+    const activeAreaId = (currentPayrollSubTab === 'ot') ? 'otSheetPrintArea' : 'salarySheetPrintArea';
+    const hiddenAreaId = (currentPayrollSubTab === 'ot') ? 'salarySheetPrintArea' : 'otSheetPrintArea';
+
     let styleEl = document.getElementById('salaryPrintPageStyle');
     if (!styleEl) {
         styleEl = document.createElement('style');
@@ -2438,6 +2559,7 @@ function printSalarySheetOnly() {
             body.print-salary-only #tab-14 .payroll-config-card,
             body.print-salary-only #tab-14 .payroll-summary-grid,
             body.print-salary-only #tab-14 .payroll-filter-bar,
+            body.print-salary-only #${hiddenAreaId},
             body.print-salary-only .no-print {
                 display: none !important;
             }
@@ -2454,14 +2576,15 @@ function printSalarySheetOnly() {
                 padding: 0 !important;
                 margin: 0 !important;
             }
-            body.print-salary-only #salarySheetPrintArea {
+            body.print-salary-only #${activeAreaId} {
                 border: none !important;
                 padding: 0 !important;
                 margin: 0 !important;
+                display: block !important;
             }
-            body.print-salary-only #salaryDataTable,
-            body.print-salary-only #salaryDataTable th,
-            body.print-salary-only #salaryDataTable td {
+            body.print-salary-only #${activeAreaId} table,
+            body.print-salary-only #${activeAreaId} table th,
+            body.print-salary-only #${activeAreaId} table td {
                 font-size: ${fontSize} !important;
             }
         }

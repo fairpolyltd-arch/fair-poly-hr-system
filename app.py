@@ -862,12 +862,22 @@ def get_payroll():
     cols = ['id', 'month_str', 'emp_id', 'name', 'designation', 'section', 'grade', 'basic', 'house_rent',
             'medical', 'ta', 'fa', 'gross', 'present_days', 'absent_days', 'holiday_days', 'leave_days',
             'payable_days', 'absent_deduction', 'ot_hours', 'ot_rate', 'ot_amount', 'net_salary']
+    payroll_rows = cursor.fetchall()
+
+    cursor.execute('SELECT emp_id_en, joining_date_en, joining_date_bn FROM employees')
+    join_map = {}
+    for erow in cursor.fetchall():
+        cid = str(erow[0] or '').strip()
+        if cid:
+            join_map[cid] = (erow[1] or erow[2] or '').strip()
+
     records = []
-    for row in cursor.fetchall():
+    for row in payroll_rows:
         d = dict(zip(cols, row))
         net = float(d.get('net_salary') or 0)
         ot_amt = float(d.get('ot_amount') or 0)
         d['total_payable'] = round(net + ot_amt, 2)
+        d['joining_date'] = join_map.get(str(d.get('emp_id') or '').strip(), '')
         records.append(d)
 
     conn.close()
@@ -881,6 +891,7 @@ def export_payroll_excel():
 
     data = request.json or {}
     records = data.get('records', [])
+    sheet_type = (data.get('sheet_type') or 'salary').strip().lower()
     month_title = (data.get('month_title') or 'SALARY SHEET').strip()
     factory_name_en = (data.get('factory_name_en') or 'FAIR POLY LTD.').strip()
     factory_name_bn = (data.get('factory_name_bn') or 'ফেয়ার পলি লিঃ').strip()
@@ -888,7 +899,7 @@ def export_payroll_excel():
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = 'Salary Sheet'
+    ws.title = 'OT Sheet' if sheet_type == 'ot' else 'Salary Sheet'
 
     # Page setup: A4 Landscape, Fit to 1 page wide
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
@@ -902,9 +913,121 @@ def export_payroll_excel():
     header_fill = PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid')
     total_fill = PatternFill(start_color='E2E8F0', end_color='E2E8F0', fill_type='solid')
     payable_fill = PatternFill(start_color='DCFCE7', end_color='DCFCE7', fill_type='solid')
+    ot_fill = PatternFill(start_color='FEF3C7', end_color='FEF3C7', fill_type='solid')
 
-    # 24 columns (Action column completely excluded)
-    total_cols = 24
+    if sheet_type == 'ot':
+        total_cols = 17
+        last_col_letter = get_column_letter(total_cols)
+
+        ws.merge_cells(f'A1:{last_col_letter}1')
+        ws['A1'] = factory_name_en.upper()
+        ws['A1'].font = Font(name='Arial', size=14, bold=True)
+        ws['A1'].alignment = Alignment(horizontal='center', vertical='center')
+
+        ws.merge_cells(f'A2:{last_col_letter}2')
+        ws['A2'] = factory_name_bn
+        ws['A2'].font = Font(name='Arial', size=12, bold=True)
+        ws['A2'].alignment = Alignment(horizontal='center', vertical='center')
+
+        ws.merge_cells(f'A3:{last_col_letter}3')
+        ws['A3'] = factory_address
+        ws['A3'].font = Font(name='Arial', size=10)
+        ws['A3'].alignment = Alignment(horizontal='center', vertical='center')
+
+        ws.merge_cells(f'A4:{last_col_letter}4')
+        ws['A4'] = f'OVER TIME (OT) SHEET FOR THE MONTH OF {month_title.upper()}'
+        ws['A4'].font = Font(name='Arial', size=11, bold=True, underline='single')
+        ws['A4'].alignment = Alignment(horizontal='center', vertical='center')
+
+        headers = [
+            'SL No', 'Card No', 'Name Employee', 'Date of Join', 'Section',
+            'Designation', 'Grade', 'Basic', 'House Rent', 'M A',
+            'T A', 'F A', 'Gross Salary', 'Over Time', 'OT Rate', 'OT TAKA', 'Sign'
+        ]
+        r_h = 6
+        for c_idx, h_text in enumerate(headers, start=1):
+            c = ws.cell(row=r_h, column=c_idx, value=h_text)
+            c.font = Font(name='Arial', size=9, bold=True)
+            c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            c.fill = ot_fill if c_idx == 16 else header_fill
+            c.border = border
+        ws.row_dimensions[r_h].height = 24
+
+        tot_basic = tot_house = tot_gross = tot_ot_hrs = tot_ot_tk = 0.0
+        cur_row = 7
+        for idx, rec in enumerate(records, start=1):
+            basic = float(rec.get('basic') or 0)
+            house = float(rec.get('house_rent') or 0)
+            med = float(rec.get('medical') or 0)
+            ta = float(rec.get('ta') or 0)
+            fa = float(rec.get('fa') or 0)
+            gross = float(rec.get('gross') or 0)
+            ot_h = float(rec.get('ot_hours') or 0)
+            ot_rate = float(rec.get('ot_rate') or 0)
+            ot_tk = float(rec.get('ot_amount') or 0)
+
+            tot_basic += basic
+            tot_house += house
+            tot_gross += gross
+            tot_ot_hrs += ot_h
+            tot_ot_tk += ot_tk
+
+            vals = [
+                idx, str(rec.get('emp_id', '')), str(rec.get('name', '')),
+                str(rec.get('joining_date', '')), str(rec.get('section', '')),
+                str(rec.get('designation', '')), str(rec.get('grade', '')),
+                round(basic), round(house), round(med), round(ta), round(fa), round(gross),
+                ot_h, round(ot_rate, 2), round(ot_tk), ''
+            ]
+            for c_idx, val in enumerate(vals, start=1):
+                cell = ws.cell(row=cur_row, column=c_idx, value=val)
+                cell.font = Font(name='Arial', size=9, bold=(c_idx in (13, 14, 16)))
+                cell.border = border
+                cell.alignment = Alignment(horizontal='left' if c_idx == 3 else 'center', vertical='center')
+                if c_idx == 16:
+                    cell.fill = ot_fill
+            ws.row_dimensions[cur_row].height = 20
+            cur_row += 1
+
+        ws.merge_cells(f'A{cur_row}:G{cur_row}')
+        ws[f'A{cur_row}'] = 'GRAND TOTAL:'
+        ws[f'A{cur_row}'].alignment = Alignment(horizontal='right', vertical='center')
+        ot_totals = {
+            8: round(tot_basic), 9: round(tot_house), 13: round(tot_gross),
+            14: round(tot_ot_hrs, 1), 16: round(tot_ot_tk)
+        }
+        for c_idx in range(1, total_cols + 1):
+            cell = ws.cell(row=cur_row, column=c_idx)
+            if c_idx in ot_totals:
+                cell.value = ot_totals[c_idx]
+            cell.font = Font(name='Arial', size=9, bold=True)
+            cell.fill = total_fill
+            cell.border = border
+            if c_idx > 7:
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+        ws.row_dimensions[cur_row].height = 22
+
+        widths = {
+            1: 6, 2: 9, 3: 24, 4: 12, 5: 13, 6: 18, 7: 7,
+            8: 9, 9: 10, 10: 7, 11: 7, 12: 7, 13: 11,
+            14: 10, 15: 9, 16: 11, 17: 16
+        }
+        for c_idx, w in widths.items():
+            ws.column_dimensions[get_column_letter(c_idx)].width = w
+
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        safe_month = re.sub(r'[^A-Za-z0-9_-]+', '_', month_title)
+        return send_file(
+            out,
+            as_attachment=True,
+            download_name=f'OT_Sheet_{safe_month}.xlsx',
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+
+    # SALARY SHEET EXPORT (20 columns: NO OT columns, NO Action column)
+    total_cols = 20
     last_col_letter = get_column_letter(total_cols)
 
     ws.merge_cells(f'A1:{last_col_letter}1')
@@ -934,7 +1057,7 @@ def export_payroll_excel():
         (1, 'SL'), (2, 'Card No'), (3, 'Name of Employee'), (4, 'Designation'),
         (5, 'Section'), (6, 'Grd'), (7, 'Basic'), (8, 'H/Rent'),
         (9, 'Med'), (10, 'Food'), (11, 'Conv'), (12, 'Gross'),
-        (18, 'Abs. Ded'), (22, 'Net Salary'), (23, 'Total Payable'), (24, 'Signature / Thumb')
+        (18, 'Abs. Ded'), (19, 'Net Salary'), (20, 'Signature / Thumb')
     ]
     for col_idx, title in single_headers:
         col_let = get_column_letter(col_idx)
@@ -942,7 +1065,7 @@ def export_payroll_excel():
         cell = ws.cell(row=r_h1, column=col_idx, value=title)
         cell.font = Font(name='Arial', size=9, bold=True)
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-        cell.fill = payable_fill if col_idx == 23 else header_fill
+        cell.fill = payable_fill if col_idx == 19 else header_fill
 
     ws.merge_cells(f'M{r_h1}:Q{r_h1}')
     ws[f'M{r_h1}'] = 'Attendance Days'
@@ -956,23 +1079,11 @@ def export_payroll_excel():
         c.alignment = Alignment(horizontal='center', vertical='center')
         c.fill = header_fill
 
-    ws.merge_cells(f'S{r_h1}:U{r_h1}')
-    ws[f'S{r_h1}'] = 'Over Time'
-    ws[f'S{r_h1}'].font = Font(name='Arial', size=9, bold=True)
-    ws[f'S{r_h1}'].alignment = Alignment(horizontal='center', vertical='center')
-    ws[f'S{r_h1}'].fill = header_fill
-
-    for idx, sub in enumerate(['Hrs', 'Rate', 'OT Tk'], start=19):
-        c = ws.cell(row=r_h2, column=idx, value=sub)
-        c.font = Font(name='Arial', size=8, bold=True)
-        c.alignment = Alignment(horizontal='center', vertical='center')
-        c.fill = header_fill
-
     for r in (r_h1, r_h2):
         for c_idx in range(1, total_cols + 1):
             ws.cell(row=r, column=c_idx).border = border
 
-    tot_basic = tot_house = tot_gross = tot_ded = tot_ot_hrs = tot_ot_tk = tot_net = tot_payable = 0.0
+    tot_basic = tot_house = tot_gross = tot_ded = tot_net = 0.0
     cur_row = 8
     for idx, rec in enumerate(records, start=1):
         basic = float(rec.get('basic') or 0)
@@ -987,35 +1098,27 @@ def export_payroll_excel():
         h_days = int(rec.get('holiday_days') or 0)
         pay_days = int(rec.get('payable_days') or 0)
         ded = float(rec.get('absent_deduction') or 0)
-        ot_h = float(rec.get('ot_hours') or 0)
-        ot_rate = float(rec.get('ot_rate') or 0)
-        ot_tk = float(rec.get('ot_amount') or 0)
         net = float(rec.get('net_salary') or 0)
-        payable = float(rec.get('total_payable') or (net + ot_tk))
 
         tot_basic += basic
         tot_house += house
         tot_gross += gross
         tot_ded += ded
-        tot_ot_hrs += ot_h
-        tot_ot_tk += ot_tk
         tot_net += net
-        tot_payable += payable
 
         vals = [
             idx, str(rec.get('emp_id', '')), str(rec.get('name', '')),
             str(rec.get('designation', '')), str(rec.get('section', '')), str(rec.get('grade', '')),
             round(basic), round(house), round(med), round(fa), round(ta), round(gross),
             p_days, a_days, l_days, h_days, pay_days,
-            round(ded), ot_h, round(ot_rate, 2), round(ot_tk),
-            round(net), round(payable), ''
+            round(ded), round(net), ''
         ]
         for c_idx, val in enumerate(vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
-            cell.font = Font(name='Arial', size=9, bold=(c_idx in (12, 22, 23)))
+            cell.font = Font(name='Arial', size=9, bold=(c_idx in (12, 19)))
             cell.border = border
             cell.alignment = Alignment(horizontal='left' if c_idx == 3 else 'center', vertical='center')
-            if c_idx == 23:
+            if c_idx == 19:
                 cell.fill = payable_fill
         ws.row_dimensions[cur_row].height = 20
         cur_row += 1
@@ -1026,8 +1129,7 @@ def export_payroll_excel():
     ws[f'A{cur_row}'].alignment = Alignment(horizontal='right', vertical='center')
     totals_map = {
         7: round(tot_basic), 8: round(tot_house), 12: round(tot_gross),
-        18: round(tot_ded), 19: round(tot_ot_hrs, 1), 21: round(tot_ot_tk),
-        22: round(tot_net), 23: round(tot_payable)
+        18: round(tot_ded), 19: round(tot_net)
     }
     for c_idx in range(1, total_cols + 1):
         cell = ws.cell(row=cur_row, column=c_idx)
@@ -1044,7 +1146,7 @@ def export_payroll_excel():
         1: 5, 2: 9, 3: 24, 4: 18, 5: 13, 6: 7,
         7: 9, 8: 9, 9: 6, 10: 6, 11: 6, 12: 10,
         13: 5, 14: 5, 15: 5, 16: 5, 17: 6,
-        18: 9, 19: 6, 20: 7, 21: 10, 22: 11, 23: 12, 24: 16
+        18: 9, 19: 12, 20: 18
     }
     for c_idx, w in widths.items():
         ws.column_dimensions[get_column_letter(c_idx)].width = w
