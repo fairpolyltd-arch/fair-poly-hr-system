@@ -1934,6 +1934,7 @@ function onAttendanceFileSelected(input) {
         const monthInput = document.getElementById('payrollMonthInput');
         if (monthInput) monthInput.value = formatted;
         syncSalaryMonthTitle(formatted);
+        syncCalendarPickerFromMonthStr(formatted);
 
         const daysInput = document.getElementById('payrollDaysInput');
         if (daysInput) {
@@ -2009,6 +2010,51 @@ async function uploadAttendanceFile() {
     }
 }
 
+const FULL_MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+function syncCalendarPickerFromMonthStr(monthStr) {
+    const picker = document.getElementById('payrollMonthPicker');
+    if (!picker || !monthStr) return;
+    const lower = monthStr.toLowerCase();
+    const yrMatch = monthStr.match(/(20\d{2})/);
+    if (!yrMatch) return;
+    const yr = yrMatch[1];
+    for (let i = 0; i < FULL_MONTH_NAMES.length; i++) {
+        if (lower.includes(FULL_MONTH_NAMES[i].toLowerCase())) {
+            const mm = String(i + 1).padStart(2, '0');
+            picker.value = `${yr}-${mm}`;
+            return;
+        }
+    }
+}
+
+function onMonthCalendarChanged(ymVal) {
+    if (!ymVal || !ymVal.includes('-')) return;
+    const parts = ymVal.split('-');
+    const yr = parseInt(parts[0], 10);
+    const mo = parseInt(parts[1], 10);
+    if (isNaN(yr) || isNaN(mo) || mo < 1 || mo > 12) return;
+
+    const monthStr = `${FULL_MONTH_NAMES[mo - 1]} ${yr}`;
+    const monthInput = document.getElementById('payrollMonthInput');
+    if (monthInput) monthInput.value = monthStr;
+    syncSalaryMonthTitle(monthStr);
+
+    const daysInMonth = new Date(yr, mo, 0).getDate();
+    const daysInput = document.getElementById('payrollDaysInput');
+    if (daysInput) daysInput.value = daysInMonth;
+
+    const sel = document.getElementById('payrollMonthSelect');
+    if (sel && Array.from(sel.options).some(o => o.value === monthStr)) {
+        sel.value = monthStr;
+    }
+
+    fetchPayrollData(monthStr);
+}
+
 function onMonthSelectChanged() {
     const sel = document.getElementById('payrollMonthSelect');
     if (!sel) return;
@@ -2016,6 +2062,7 @@ function onMonthSelectChanged() {
     const monthInput = document.getElementById('payrollMonthInput');
     if (monthInput) monthInput.value = month;
     syncSalaryMonthTitle(month);
+    syncCalendarPickerFromMonthStr(month);
     const daysInput = document.getElementById('payrollDaysInput');
     if (daysInput) {
         daysInput.value = (month.toLowerCase().includes('july') || month.toLowerCase().includes('august') || month.toLowerCase().includes('october') || month.toLowerCase().includes('december') || month.toLowerCase().includes('january') || month.toLowerCase().includes('march') || month.toLowerCase().includes('may')) ? 31 : 30;
@@ -2024,8 +2071,9 @@ function onMonthSelectChanged() {
 }
 
 function loadCurrentMonthSalaries() {
+    const monthInput = document.getElementById('payrollMonthInput');
     const sel = document.getElementById('payrollMonthSelect');
-    const month = sel ? sel.value : (document.getElementById('payrollMonthInput') ? document.getElementById('payrollMonthInput').value : 'October 2026');
+    const month = (monthInput && monthInput.value.trim()) ? monthInput.value.trim() : (sel ? sel.value : 'October 2026');
     fetchPayrollData(month);
 }
 
@@ -2035,6 +2083,7 @@ async function fetchPayrollData(monthStr) {
     monthStr = monthStr || (sel ? sel.value : 'October 2026');
     if (monthInput && monthStr) monthInput.value = monthStr;
     syncSalaryMonthTitle(monthStr);
+    syncCalendarPickerFromMonthStr(monthStr);
 
     try {
         const res = await fetch(`/api/payroll?month=${encodeURIComponent(monthStr)}`);
