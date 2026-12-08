@@ -1458,17 +1458,118 @@ ZK_DB_PATH = r"C:\Program Files (x86)\ZKTime.Net\ZKTimeNet.db"
 ZK_DEVICE_IP = "192.168.0.199"
 ZK_DEVICE_PORT = 4370
 
-# In-memory cache for live device attendance
+# In-memory cache & lock for live device attendance
+zk_sync_lock = threading.Lock()
 device_att_cache = {
     'last_sync': 0,
     'punches_by_date': {},  # date_str -> {pin: [punch_time_str]}
     'all_dates': [],
     'latest_punch': None,
     'total_device_punches': 0,
+    'device_name': '',
+    'device_users': 0,
     'last_new_saved': 0,
     'is_online': False,
     'last_error': ''
 }
+
+class _SafeUDPSock:
+    """Prevents Windows WinError 10040 when ZKTeco UDP packets exceed 1032 bytes."""
+    def __init__(self, sock):
+        self._s = sock
+    def recv(self, n, *args):
+        return self._s.recv(max(n, 65536), *args)
+    def __getattr__(self, name):
+        return getattr(self._s, name)
+
+def _open_zk_connection(device_ip, device_port, timeout=8, force_udp=False):
+    from zk import ZK
+    zk = ZK(device_ip, port=device_port, timeout=timeout, password=0, force_udp=force_udp, ommit_ping=True)
+    if force_udp and hasattr(zk, '_ZK__sock'):
+        zk._ZK__sock = _SafeUDPSock(zk._ZK__sock)
+    return zk.connect()
+
+def _fast_read_attendance(conn):
+    """
+    O(N) attendance parser using memoryview + unpack_from (avoids pyzk's O(N^2) bytes slicing
+    which stalls on 30,000+ records on F19/ID Ver 6.60 devices).
+    Returns list of (pin_str, timestamp_str) pairs.
+    """
+    from struct import unpack, unpack_from
+    from zk import const
+
+    conn.read_sizes()
+    if not conn.records:
+        return []
+
+    users = conn.get_users() or []
+    user_by_uid = {u.uid: str(u.user_id).strip() for u in users}
+    raw_data, size = conn.read_with_buffer(const.CMD_ATTLOG_RRQ)
+    if size < 4:
+        return []
+
+    total_size = unpack("I", raw_data[:4])[0]
+    record_size = total_size // conn.records if conn.records else 40
+    decode_time = conn._ZK__decode_time
+    mv = memoryview(raw_data)[4:]
+    n = len(mv)
+    pairs = []
+    pos = 0
+
+    if record_size == 8:
+        while pos + 8 <= n:
+            uid, status, ts_bytes, punch = unpack_from('HB4sB', mv, pos)
+            pos += 8
+            dt = decode_time(ts_bytes)
+            pairs.append((user_by_uid.get(uid, str(uid)), dt.strftime('%Y-%m-%d %H:%M:%S')))
+    elif record_size == 16:
+        while pos + 16 <= n:
+            user_id, ts_bytes, status, punch, reserved, workcode = unpack_from('<I4sBB2sI', mv, pos)
+            pos += 16
+            dt = decode_time(ts_bytes)
+            pairs.append((str(user_id), dt.strftime('%Y-%m-%d %H:%M:%S')))
+    else:
+        while pos + 40 <= n:
+            uid, user_id_b, status, ts_bytes, punch, space = unpack_from('<H24sB4sB8s', mv, pos)
+            pos += 40
+            uid_str = bytes(user_id_b).split(b'\x00', 1)[0].decode(errors='ignore').strip()
+            dt = decode_time(ts_bytes)
+            pairs.append((uid_str or user_by_uid.get(uid, str(uid)), dt.strftime('%Y-%m-%d %H:%M:%S')))
+
+    return pairs
+
+def ping_zk_device_fast():
+    """Fast 0.3s device status check without downloading all 30k+ attendance records."""
+    device_ip, device_port = get_zk_device_config()
+    last_err = ''
+    with zk_sync_lock:
+        for use_udp in (False, True):
+            conn = None
+            try:
+                conn = _open_zk_connection(device_ip, device_port, timeout=5, force_udp=use_udp)
+                dev_name = ''
+                try:
+                    dev_name = conn.get_device_name() or ''
+                except Exception:
+                    pass
+                conn.read_sizes()
+                device_att_cache['is_online'] = True
+                device_att_cache['device_name'] = dev_name
+                device_att_cache['device_users'] = int(conn.users or 0)
+                device_att_cache['total_device_punches'] = int(conn.records or 0)
+                device_att_cache['last_error'] = ''
+                return True, dev_name, int(conn.users or 0), int(conn.records or 0), ''
+            except Exception as ex:
+                last_err = str(ex)
+            finally:
+                if conn:
+                    try:
+                        conn.disconnect()
+                    except Exception:
+                        pass
+    device_att_cache['is_online'] = False
+    device_att_cache['last_error'] = last_err
+    return False, '', 0, 0, last_err
 
 def get_zk_device_config():
     try:
@@ -1554,46 +1655,40 @@ def api_zk_settings():
 def sync_punches_from_device(force=False):
     import time
     now = time.time()
-    # Cache for 45 seconds unless forced
-    if not force and device_att_cache['last_sync'] and (now - device_att_cache['last_sync'] < 45):
-        return device_att_cache['punches_by_date'], device_att_cache['all_dates'], device_att_cache['is_online']
+    # Non-forced calls (page loads) never block on full 30k-record download; read from permanent DB instead.
+    if not force:
+        return device_att_cache.get('punches_by_date', {}), device_att_cache.get('all_dates', []), device_att_cache.get('is_online', False)
 
     device_ip, device_port = get_zk_device_config()
     last_err = ''
-    att = None
+    punch_pairs = None
 
-    try:
-        from zk import ZK
-        # Try TCP first, then UDP fallback (many ZKTeco F18/F19/K40 devices use UDP)
+    with zk_sync_lock:
         for use_udp in (False, True):
             conn = None
             try:
-                zk = ZK(device_ip, port=device_port, timeout=4, force_udp=use_udp, ommit_ping=True)
-                conn = zk.connect()
-                att = conn.get_attendance() or []
-                conn.disconnect()
+                conn = _open_zk_connection(device_ip, device_port, timeout=25, force_udp=use_udp)
+                try:
+                    device_att_cache['device_name'] = conn.get_device_name() or ''
+                except Exception:
+                    pass
+                punch_pairs = _fast_read_attendance(conn)
                 last_err = ''
                 break
             except Exception as ex:
                 last_err = str(ex)
+                punch_pairs = None
+            finally:
                 if conn:
                     try:
                         conn.disconnect()
                     except Exception:
                         pass
-                att = None
-    except Exception as e:
-        last_err = str(e)
-        att = None
 
-    if att is not None:
+    if punch_pairs is not None:
         by_date = {}
-        punch_pairs = []
-        for a in att:
-            t_str = a.timestamp.strftime('%Y-%m-%d %H:%M:%S')
-            d_str = a.timestamp.strftime('%Y-%m-%d')
-            pin = str(a.user_id).strip()
-            punch_pairs.append((pin, t_str))
+        for pin, t_str in punch_pairs:
+            d_str = t_str[:10]
             if d_str not in by_date:
                 by_date[d_str] = {}
             if pin not in by_date[d_str]:
@@ -1602,13 +1697,13 @@ def sync_punches_from_device(force=False):
 
         new_saved, total_saved, latest_db_p = save_punches_to_db(punch_pairs, source='device_lan', device_ip=device_ip)
         all_dates = sorted(list(by_date.keys()), reverse=True)
-        latest_p = latest_db_p or (att[-1].timestamp.strftime('%Y-%m-%d %H:%M:%S') if att else None)
+        latest_p = latest_db_p or (punch_pairs[-1][1] if punch_pairs else None)
 
         device_att_cache['last_sync'] = now
         device_att_cache['punches_by_date'] = by_date
         device_att_cache['all_dates'] = all_dates
         device_att_cache['latest_punch'] = latest_p
-        device_att_cache['total_device_punches'] = len(att)
+        device_att_cache['total_device_punches'] = len(punch_pairs)
         device_att_cache['last_new_saved'] = new_saved
         device_att_cache['is_online'] = True
         device_att_cache['last_error'] = ''
@@ -1714,7 +1809,7 @@ def api_sync_zk_device():
 
 @app.route('/api/check-zk-device', methods=['GET', 'POST'])
 def check_zk_device():
-    by_date, all_dates, online = sync_punches_from_device(force=True)
+    online, dev_name, dev_users, dev_records, err_msg = ping_zk_device_fast()
     device_ip, device_port = get_zk_device_config()
     zk_db_exists = os.path.exists(ZK_DB_PATH)
     total_saved, latest_db_p, total_days = get_biometric_db_stats()
@@ -1735,13 +1830,22 @@ def check_zk_device():
             pass
 
     today_str = datetime.now().strftime('%Y-%m-%d')
-    today_cnt = len(by_date.get(today_str, {}))
+    today_cnt = 0
+    try:
+        b_conn = get_db()
+        today_cnt = b_conn.execute("SELECT COUNT(DISTINCT emp_pin) FROM biometric_punches WHERE punch_date = ?", (today_str,)).fetchone()[0]
+        b_conn.close()
+    except Exception:
+        pass
 
     return jsonify({
         'success': True,
         'device_ip': device_ip,
         'device_port': device_port,
         'device_online': online,
+        'device_name': dev_name,
+        'device_users': dev_users,
+        'device_records': dev_records,
         'zk_db_connected': zk_db_exists,
         'total_saved_punches': total_saved,
         'total_saved_days': total_days,
@@ -1749,9 +1853,10 @@ def check_zk_device():
         'today_punches_count': today_cnt,
         'total_db_punches': total_punches,
         'message': (
-            f'ZKTeco ডিভাইস ({device_ip}:{device_port}) সরাসরি অনলাইন ও সচল রয়েছে (আজকে {today_cnt} জন পাঞ্চ করেছেন, স্থায়ী ডাটাবেজে {total_saved}টি পাঞ্চ সেভ আছে)'
+            f'ZKTeco {dev_name or "ডিভাইস"} ({device_ip}:{device_port}) সরাসরি অনলাইন ও সচল রয়েছে! '
+            f'মেশিনে রেকর্ড: {dev_records}টি (ইউজার: {dev_users} জন) | স্থায়ী ডাটাবেজে সেভ আছে: {total_saved}টি পাঞ্চ।'
             if online else
-            f'ডিভাইস ({device_ip}:{device_port}) অফলাইন, তবে স্থানীয় স্থায়ী ডাটাবেজে {total_saved}টি পাঞ্চ ({total_days} দিন) সংরক্ষিত রয়েছে'
+            f'ডিভাইস ({device_ip}:{device_port}) অফলাইন ({err_msg or "আনরিচেবল"}), তবে স্থানীয় স্থায়ী ডাটাবেজে {total_saved}টি পাঞ্চ ({total_days} দিন) সংরক্ষিত রয়েছে।'
         )
     })
 

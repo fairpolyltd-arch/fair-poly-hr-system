@@ -3082,7 +3082,10 @@ async function checkZKDevice() {
             statusMsg.style.color = data.device_online ? '#16a34a' : '#b45309';
         }
 
-        alert(`ডিভাইস স্ট্যাটাস:\nআইপি: ${ipPort}\nকানেকশন: ${data.device_online ? 'সফল (অনলাইন)' : 'আনরিচেবল (অফলাইন)'}\nস্থায়ী ডাটাবেজ (biometric_punches): ${data.total_saved_punches || 0}টি পাঞ্চ (${data.total_saved_days || 0} দিন)\nসর্বশেষ পাঞ্চ: ${data.latest_punch || 'নেই'}`);
+        const devDetails = data.device_online
+            ? `\nডিভাইস মডেল: ${data.device_name || 'ZKTeco'}\nমেশিনে পাঞ্চ রেকর্ড: ${(data.device_records || 0).toLocaleString()}টি (ইউজার: ${data.device_users || 0} জন)`
+            : '';
+        alert(`ডিভাইস স্ট্যাটাস:\nআইপি: ${ipPort}\nকানেকশন: ${data.device_online ? 'সফল (অনলাইন) ✅' : 'আনরিচেবল (অফলাইন)'}${devDetails}\nস্থায়ী ডাটাবেজ (biometric_punches): ${(data.total_saved_punches || 0).toLocaleString()}টি পাঞ্চ (${data.total_saved_days || 0} দিন)\nসর্বশেষ পাঞ্চ: ${data.latest_punch || 'নেই'}`);
     } catch (e) {
         console.error('Check ZK Device error:', e);
         if (statusMsg) {
