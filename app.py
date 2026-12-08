@@ -268,7 +268,35 @@ def init_db():
             '৫', '৬', '৬৫', 'ডান হাতে কাটা দাগ', 'O+',
             5.0, 'ডিসেম্বর, ২০২৬', '2026-10-08'
         ))
-        conn.commit()
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS biometric_punches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        emp_pin TEXT NOT NULL,
+        punch_time TEXT NOT NULL,
+        punch_date TEXT NOT NULL,
+        source TEXT DEFAULT 'device_lan',
+        device_ip TEXT DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(emp_pin, punch_time)
+    )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_biometric_punches_date ON biometric_punches(punch_date)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_biometric_punches_pin_time ON biometric_punches(emp_pin, punch_time)')
+
+    # Migration for ZKTeco device IP/Port in factory_settings
+    cursor.execute("PRAGMA table_info(factory_settings)")
+    fs_cols = [row[1] for row in cursor.fetchall()]
+    if 'zk_device_ip' not in fs_cols:
+        try:
+            cursor.execute("ALTER TABLE factory_settings ADD COLUMN zk_device_ip TEXT DEFAULT '192.168.0.199'")
+        except Exception:
+            pass
+    if 'zk_device_port' not in fs_cols:
+        try:
+            cursor.execute("ALTER TABLE factory_settings ADD COLUMN zk_device_port INTEGER DEFAULT 4370")
+        except Exception:
+            pass
+    conn.commit()
     conn.close()
 
 init_db()
@@ -1423,7 +1451,7 @@ def update_payroll_entry(record_id):
     })
 
 # ---------------------------------------------------------------------
-# DAILY ATTENDANCE & ZKTECO LAN SYNC APIS
+# DAILY ATTENDANCE & ZKTECO LAN SYNC APIS (WITH PERMANENT DB STORAGE)
 # ---------------------------------------------------------------------
 
 ZK_DB_PATH = r"C:\Program Files (x86)\ZKTime.Net\ZKTimeNet.db"
@@ -1437,8 +1465,91 @@ device_att_cache = {
     'all_dates': [],
     'latest_punch': None,
     'total_device_punches': 0,
-    'is_online': False
+    'last_new_saved': 0,
+    'is_online': False,
+    'last_error': ''
 }
+
+def get_zk_device_config():
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        row = cur.execute("SELECT zk_device_ip, zk_device_port FROM factory_settings WHERE id = 1").fetchone()
+        conn.close()
+        if row:
+            ip = (row[0] or ZK_DEVICE_IP).strip()
+            port = int(row[1]) if row[1] else ZK_DEVICE_PORT
+            return ip, port
+    except Exception:
+        pass
+    return ZK_DEVICE_IP, ZK_DEVICE_PORT
+
+def save_punches_to_db(punch_pairs, source='device_lan', device_ip=''):
+    """
+    Persist (emp_pin, punch_time_str) pairs into personal_files.db -> biometric_punches.
+    Uses INSERT OR IGNORE on UNIQUE(emp_pin, punch_time) so repeated syncs never duplicate rows.
+    Returns: (new_inserted_count, total_stored_count, latest_punch_str)
+    """
+    conn = get_db()
+    cur = conn.cursor()
+    before_cnt = cur.execute("SELECT COUNT(*) FROM biometric_punches").fetchone()[0]
+    rows_to_insert = []
+    for pin, t_str in punch_pairs:
+        pin_s = str(pin).strip()
+        t_s = str(t_str).strip()
+        if not pin_s or len(t_s) < 10:
+            continue
+        d_s = t_s[:10]
+        rows_to_insert.append((pin_s, t_s, d_s, source, device_ip))
+    if rows_to_insert:
+        cur.executemany(
+            "INSERT OR IGNORE INTO biometric_punches (emp_pin, punch_time, punch_date, source, device_ip) VALUES (?, ?, ?, ?, ?)",
+            rows_to_insert
+        )
+        conn.commit()
+    after_cnt, latest_p = cur.execute("SELECT COUNT(*), MAX(punch_time) FROM biometric_punches").fetchone()
+    conn.close()
+    return max(0, after_cnt - before_cnt), after_cnt, latest_p
+
+def get_biometric_db_stats():
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        row = cur.execute("SELECT COUNT(*), MAX(punch_time), COUNT(DISTINCT punch_date) FROM biometric_punches").fetchone()
+        conn.close()
+        if row:
+            return int(row[0] or 0), row[1], int(row[2] or 0)
+    except Exception as e:
+        print("Error reading biometric_punches stats:", e)
+    return 0, None, 0
+
+@app.route('/api/zk-settings', methods=['GET', 'POST'])
+def api_zk_settings():
+    if request.method == 'POST':
+        data = request.json or {}
+        ip = str(data.get('device_ip', ZK_DEVICE_IP)).strip() or ZK_DEVICE_IP
+        try:
+            port = int(data.get('device_port', ZK_DEVICE_PORT))
+        except Exception:
+            port = ZK_DEVICE_PORT
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("UPDATE factory_settings SET zk_device_ip = ?, zk_device_port = ? WHERE id = 1", (ip, port))
+        conn.commit()
+        conn.close()
+        # Reset cache so next sync uses new IP/port immediately
+        device_att_cache['last_sync'] = 0
+        return jsonify({'success': True, 'device_ip': ip, 'device_port': port, 'message': f'মেশিন সেটিংস ({ip}:{port}) সংরক্ষিত হয়েছে।'})
+    ip, port = get_zk_device_config()
+    total_saved, latest_p, total_days = get_biometric_db_stats()
+    return jsonify({
+        'success': True,
+        'device_ip': ip,
+        'device_port': port,
+        'total_saved_punches': total_saved,
+        'total_saved_days': total_days,
+        'latest_punch': latest_p
+    })
 
 def sync_punches_from_device(force=False):
     import time
@@ -1447,67 +1558,178 @@ def sync_punches_from_device(force=False):
     if not force and device_att_cache['last_sync'] and (now - device_att_cache['last_sync'] < 45):
         return device_att_cache['punches_by_date'], device_att_cache['all_dates'], device_att_cache['is_online']
 
+    device_ip, device_port = get_zk_device_config()
+    last_err = ''
+    att = None
+
     try:
         from zk import ZK
-        zk = ZK(ZK_DEVICE_IP, port=ZK_DEVICE_PORT, timeout=3, force_udp=False, ommit_ping=False)
-        conn = zk.connect()
-        att = conn.get_attendance()
+        # Try TCP first, then UDP fallback (many ZKTeco F18/F19/K40 devices use UDP)
+        for use_udp in (False, True):
+            conn = None
+            try:
+                zk = ZK(device_ip, port=device_port, timeout=4, force_udp=use_udp, ommit_ping=True)
+                conn = zk.connect()
+                att = conn.get_attendance() or []
+                conn.disconnect()
+                last_err = ''
+                break
+            except Exception as ex:
+                last_err = str(ex)
+                if conn:
+                    try:
+                        conn.disconnect()
+                    except Exception:
+                        pass
+                att = None
+    except Exception as e:
+        last_err = str(e)
+        att = None
+
+    if att is not None:
         by_date = {}
+        punch_pairs = []
         for a in att:
             t_str = a.timestamp.strftime('%Y-%m-%d %H:%M:%S')
             d_str = a.timestamp.strftime('%Y-%m-%d')
             pin = str(a.user_id).strip()
+            punch_pairs.append((pin, t_str))
             if d_str not in by_date:
                 by_date[d_str] = {}
             if pin not in by_date[d_str]:
                 by_date[d_str][pin] = []
             by_date[d_str][pin].append(t_str)
 
+        new_saved, total_saved, latest_db_p = save_punches_to_db(punch_pairs, source='device_lan', device_ip=device_ip)
         all_dates = sorted(list(by_date.keys()), reverse=True)
-        latest_p = att[-1].timestamp.strftime('%Y-%m-%d %H:%M:%S') if att else None
+        latest_p = latest_db_p or (att[-1].timestamp.strftime('%Y-%m-%d %H:%M:%S') if att else None)
 
         device_att_cache['last_sync'] = now
         device_att_cache['punches_by_date'] = by_date
         device_att_cache['all_dates'] = all_dates
         device_att_cache['latest_punch'] = latest_p
         device_att_cache['total_device_punches'] = len(att)
+        device_att_cache['last_new_saved'] = new_saved
         device_att_cache['is_online'] = True
-        conn.disconnect()
+        device_att_cache['last_error'] = ''
         return by_date, all_dates, True
-    except Exception as e:
-        print("Device sync error:", e)
+    else:
+        print("Device sync error:", last_err)
+        device_att_cache['last_sync'] = now
         device_att_cache['is_online'] = False
+        device_att_cache['last_error'] = last_err
         return device_att_cache.get('punches_by_date', {}), device_att_cache.get('all_dates', []), False
+
+@app.route('/api/import-usb-punches', methods=['POST'])
+def api_import_usb_punches():
+    """Import ZKTeco USB pendrive attlog.dat / .txt / .csv directly into biometric_punches."""
+    if 'file' not in request.files:
+        return jsonify({'success': False, 'message': 'কোনো ফাইল সিলেক্ট করা হয়নি।'}), 400
+    f = request.files['file']
+    raw = f.read()
+    try:
+        text = raw.decode('utf-8-sig', errors='ignore')
+    except Exception:
+        text = raw.decode('latin-1', errors='ignore')
+
+    punch_pairs = []
+    dt_formats = (
+        '%Y-%m-%d %H:%M:%S',
+        '%Y/%m/%d %H:%M:%S',
+        '%d/%m/%Y %H:%M:%S',
+        '%d-%m-%Y %H:%M:%S',
+        '%m/%d/%Y %H:%M:%S',
+        '%Y-%m-%d %H:%M',
+        '%d/%m/%Y %H:%M',
+    )
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        # ZKTeco *_attlog.dat is tab-separated: PIN \t YYYY-MM-DD HH:MM:SS \t ...
+        parts = [p.strip() for p in re.split(r'[\t,;]+', line) if p.strip()]
+        if len(parts) < 2:
+            continue
+        pin = parts[0]
+        if not re.match(r'^\d+$', pin):
+            continue
+        dt_obj = None
+        # Check second column, or second+third combined (date + time split by whitespace)
+        candidates = [parts[1]]
+        if len(parts) >= 3:
+            candidates.append(f"{parts[1]} {parts[2]}")
+        for cand in candidates:
+            for fmt in dt_formats:
+                try:
+                    dt_obj = datetime.strptime(cand, fmt)
+                    break
+                except Exception:
+                    continue
+            if dt_obj:
+                break
+        if dt_obj:
+            punch_pairs.append((pin, dt_obj.strftime('%Y-%m-%d %H:%M:%S')))
+
+    if not punch_pairs:
+        return jsonify({'success': False, 'message': 'ফাইলটিতে কোনো সঠিক পাঞ্চ ডেটা পাওয়া যায়নি (ZKTeco attlog.dat বা CSV ফরম্যাট দিন)।'}), 400
+
+    new_saved, total_saved, latest_p = save_punches_to_db(punch_pairs, source='usb_import', device_ip=f.filename or 'usb')
+    return jsonify({
+        'success': True,
+        'parsed_count': len(punch_pairs),
+        'new_saved': new_saved,
+        'total_saved_punches': total_saved,
+        'latest_punch': latest_p,
+        'message': f'USB ফাইল থেকে {len(punch_pairs)}টি পাঞ্চ পড়া হয়েছে (নতুন সেভ: {new_saved}টি, মোট স্থায়ী রেকর্ড: {total_saved}টি)।'
+    })
 
 @app.route('/api/sync-zk-device', methods=['POST', 'GET'])
 def api_sync_zk_device():
     by_date, all_dates, online = sync_punches_from_device(force=True)
+    device_ip, device_port = get_zk_device_config()
+    total_saved, latest_db_p, total_days = get_biometric_db_stats()
     today_str = datetime.now().strftime('%Y-%m-%d')
     today_cnt = len(by_date.get(today_str, {}))
+    new_saved = device_att_cache.get('last_new_saved', 0) if online else 0
     return jsonify({
         'success': online,
         'device_online': online,
-        'message': f'মেশিন থেকে সফলভাবে ডাটা সিঙ্ক হয়েছে। আজকের পাঞ্চ পেয়েছেন {today_cnt} জন কর্মী।' if online else 'মেশিনে কানেক্ট করা যায়নি। অফলাইন বা কেবল চেক করুন।',
+        'device_ip': device_ip,
+        'device_port': device_port,
+        'message': (
+            f'মেশিন ({device_ip}) থেকে সফলভাবে সিঙ্ক ও ডাটাবেজে স্থায়ীভাবে সেভ হয়েছে! '
+            f'নতুন পাঞ্চ: {new_saved}টি | আজকের উপস্থিতি: {today_cnt} জন | মোট সংরক্ষিত পাঞ্চ: {total_saved}টি।'
+        ) if online else (
+            f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({device_att_cache.get("last_error") or "অফলাইন"})। '
+            f'তবে স্থায়ী ডাটাবেজে {total_saved}টি পুরোনো পাঞ্চ সংরক্ষিত আছে।'
+        ),
         'today_workers': today_cnt,
-        'latest_punch': device_att_cache.get('latest_punch'),
+        'new_saved': new_saved,
+        'total_saved_punches': total_saved,
+        'total_saved_days': total_days,
+        'latest_punch': latest_db_p or device_att_cache.get('latest_punch'),
         'total_device_punches': device_att_cache.get('total_device_punches', 0)
     })
 
 @app.route('/api/check-zk-device', methods=['GET', 'POST'])
 def check_zk_device():
-    by_date, all_dates, online = sync_punches_from_device(force=False)
+    by_date, all_dates, online = sync_punches_from_device(force=True)
+    device_ip, device_port = get_zk_device_config()
     zk_db_exists = os.path.exists(ZK_DB_PATH)
-    latest_punch = device_att_cache.get('latest_punch')
-    total_punches = device_att_cache.get('total_device_punches', 0)
+    total_saved, latest_db_p, total_days = get_biometric_db_stats()
+    latest_punch = latest_db_p or device_att_cache.get('latest_punch')
+    total_punches = total_saved
 
-    if not latest_punch and zk_db_exists:
+    if not total_punches and zk_db_exists:
         try:
             zk_conn = sqlite3.connect(ZK_DB_PATH)
             zc = zk_conn.cursor()
             zc.execute("SELECT MAX(punch_time), COUNT(*) FROM att_punches")
             row = zc.fetchone()
             if row:
-                latest_punch, total_punches = row[0], row[1]
+                latest_punch = latest_punch or row[0]
+                total_punches = row[1] or 0
             zk_conn.close()
         except Exception:
             pass
@@ -1517,14 +1739,20 @@ def check_zk_device():
 
     return jsonify({
         'success': True,
-        'device_ip': ZK_DEVICE_IP,
-        'device_port': ZK_DEVICE_PORT,
+        'device_ip': device_ip,
+        'device_port': device_port,
         'device_online': online,
         'zk_db_connected': zk_db_exists,
+        'total_saved_punches': total_saved,
+        'total_saved_days': total_days,
         'latest_punch': latest_punch,
         'today_punches_count': today_cnt,
         'total_db_punches': total_punches,
-        'message': f'ZKTeco ডিভাইস সরাসরি অনলাইন ও সচল রয়েছে (আজকে {today_cnt} জন পাঞ্চ করেছেন)' if online else 'ডিভাইস অফলাইন, লোকাল ZKTime.Net ডাটাবেজ সচল রয়েছে'
+        'message': (
+            f'ZKTeco ডিভাইস ({device_ip}:{device_port}) সরাসরি অনলাইন ও সচল রয়েছে (আজকে {today_cnt} জন পাঞ্চ করেছেন, স্থায়ী ডাটাবেজে {total_saved}টি পাঞ্চ সেভ আছে)'
+            if online else
+            f'ডিভাইস ({device_ip}:{device_port}) অফলাইন, তবে স্থানীয় স্থায়ী ডাটাবেজে {total_saved}টি পাঞ্চ ({total_days} দিন) সংরক্ষিত রয়েছে'
+        )
     })
 
 def calc_ot_hours(extra_minutes):
@@ -1564,10 +1792,28 @@ def is_exempt_from_ot(section='', designation='', card_no=''):
 def get_daily_attendance():
     date_str = request.args.get('date', '').strip()
 
-    # 1. Sync live punches from ZKTeco device
+    # 1. Sync live punches from ZKTeco device (automatically persists to biometric_punches)
     device_punches, device_dates, device_online = sync_punches_from_device(force=False)
+    device_ip, device_port = get_zk_device_config()
+    total_saved_punches, latest_saved_punch, total_saved_days = get_biometric_db_stats()
 
-    # 2. Get dates and punches from local ZKTimeNet.db as well
+    # 2. Get dates from permanent biometric_punches in personal_files.db
+    bio_dates = []
+    try:
+        b_conn = get_db()
+        bc = b_conn.cursor()
+        bc.execute("""
+            SELECT DISTINCT punch_date
+            FROM biometric_punches
+            ORDER BY punch_date DESC
+            LIMIT 180
+        """)
+        bio_dates = [r[0] for r in bc.fetchall() if r[0]]
+        b_conn.close()
+    except Exception as e:
+        print("Error fetching available dates from biometric_punches:", e)
+
+    # 2b. Optional fallback: local ZKTimeNet.db if installed on host
     zk_db_exists = os.path.exists(ZK_DB_PATH)
     db_dates = []
     if zk_db_exists:
@@ -1579,7 +1825,7 @@ def get_daily_attendance():
                 FROM att_punches
                 GROUP BY dt
                 ORDER BY dt DESC
-                LIMIT 30
+                LIMIT 60
             """)
             db_dates = [r[0] for r in zc.fetchall() if r[0]]
             zk_conn.close()
@@ -1587,7 +1833,7 @@ def get_daily_attendance():
             print("Error fetching available dates from DB:", e)
 
     # Merge available dates
-    combined_dates = sorted(list(set(device_dates) | set(db_dates)), reverse=True)
+    combined_dates = sorted(list(set(bio_dates) | set(device_dates) | set(db_dates)), reverse=True)
 
     today_str = datetime.now().strftime('%Y-%m-%d')
     latest_db_date = combined_dates[0] if combined_dates else today_str
@@ -1622,7 +1868,29 @@ def get_daily_attendance():
     relevant_dates = {prev_date.strftime('%Y-%m-%d'), date_str, next_date.strftime('%Y-%m-%d')}
     emp_punches_dt = {}
 
-    # A) From live device
+    # A) From permanent biometric_punches in personal_files.db
+    try:
+        b_conn = get_db()
+        bc = b_conn.cursor()
+        bc.execute("""
+            SELECT emp_pin, punch_time
+            FROM biometric_punches
+            WHERE punch_date IN (?, ?, ?)
+            ORDER BY punch_time ASC
+        """, (prev_date.strftime('%Y-%m-%d'), date_str, next_date.strftime('%Y-%m-%d')))
+        for pin, ptime in bc.fetchall():
+            p_key = str(pin).strip()
+            if p_key not in emp_punches_dt:
+                emp_punches_dt[p_key] = set()
+            try:
+                emp_punches_dt[p_key].add(datetime.strptime(ptime, '%Y-%m-%d %H:%M:%S'))
+            except Exception:
+                pass
+        b_conn.close()
+    except Exception as e:
+        print("Error reading biometric_punches for date range:", e)
+
+    # B) From live device cache
     for d_k in relevant_dates:
         if d_k in device_punches:
             for pin, ptimes in device_punches[d_k].items():
@@ -1634,7 +1902,7 @@ def get_daily_attendance():
                     except Exception:
                         pass
 
-    # B) From local ZKTimeNet.db
+    # C) Optional fallback from local ZKTimeNet.db
     if zk_db_exists:
         try:
             zk_conn = sqlite3.connect(ZK_DB_PATH)
@@ -1909,6 +2177,11 @@ def get_daily_attendance():
         'date': date_str,
         'today_date': today_str,
         'device_online': device_online,
+        'device_ip': device_ip,
+        'device_port': device_port,
+        'total_saved_punches': total_saved_punches,
+        'total_saved_days': total_saved_days,
+        'latest_punch': latest_saved_punch or device_att_cache.get('latest_punch'),
         'latest_available_date': latest_db_date,
         'available_dates': combined_dates,
         'summary': {
@@ -1951,7 +2224,7 @@ def parse_month_param(m_str):
 def get_month_punches_all(year, month):
     """
     Collects punches for the entire month (1 to end of month + next day morning)
-    from device cache and ZKTimeNet.db
+    from permanent biometric_punches, live device cache, and optional ZKTimeNet.db
     Returns: dict of card_no -> list of datetime
     """
     _, num_days = calendar.monthrange(year, month)
@@ -1963,7 +2236,7 @@ def get_month_punches_all(year, month):
     
     card_punches = {}
     
-    # 1. From device_att_cache
+    # 1. Sync live device (persists new punches into biometric_punches) & read cache
     sync_punches_from_device(force=False)
     for d_k, d_map in device_att_cache.get('punches_by_date', {}).items():
         for pin, pts in d_map.items():
@@ -1978,7 +2251,29 @@ def get_month_punches_all(year, month):
                 except Exception:
                     pass
 
-    # 2. From ZKTimeNet.db
+    # 2. From permanent biometric_punches in personal_files.db
+    try:
+        b_conn = get_db()
+        bc = b_conn.cursor()
+        bc.execute("""
+            SELECT emp_pin, punch_time
+            FROM biometric_punches
+            WHERE punch_time >= ? AND punch_time <= ?
+            ORDER BY punch_time ASC
+        """, (start_str, end_str))
+        for pin, ptime in bc.fetchall():
+            pin_k = str(pin).strip()
+            if pin_k not in card_punches:
+                card_punches[pin_k] = set()
+            try:
+                card_punches[pin_k].add(datetime.strptime(ptime, '%Y-%m-%d %H:%M:%S'))
+            except Exception:
+                pass
+        b_conn.close()
+    except Exception as e:
+        print("Error fetching month punches from biometric_punches:", e)
+
+    # 3. Optional fallback from ZKTimeNet.db
     if os.path.exists(ZK_DB_PATH):
         try:
             zk_conn = sqlite3.connect(ZK_DB_PATH)
@@ -2178,8 +2473,19 @@ def get_monthly_attendance():
     
     year, month, month_str, ym_str = parse_month_param(month_arg)
     
-    # Available months list
+    # Available months list (from permanent biometric_punches + optional ZKTimeNet.db + current month)
     avail_months = []
+    ym_set = set()
+    try:
+        b_conn = get_db()
+        bc = b_conn.cursor()
+        bc.execute("SELECT DISTINCT substr(punch_date, 1, 7) FROM biometric_punches ORDER BY punch_date DESC LIMIT 24")
+        for r in bc.fetchall():
+            if r[0]:
+                ym_set.add(r[0])
+        b_conn.close()
+    except Exception:
+        pass
     if os.path.exists(ZK_DB_PATH):
         try:
             zk_conn = sqlite3.connect(ZK_DB_PATH)
@@ -2187,20 +2493,23 @@ def get_monthly_attendance():
             zc.execute("SELECT DISTINCT substr(punch_time, 1, 7) FROM att_punches ORDER BY punch_time DESC LIMIT 12")
             for r in zc.fetchall():
                 if r[0]:
-                    try:
-                        p_dt = datetime.strptime(r[0], '%Y-%m')
-                        m_formatted = p_dt.strftime('%B %Y')
-                        if m_formatted not in avail_months:
-                            avail_months.append(m_formatted)
-                    except Exception:
-                        pass
+                    ym_set.add(r[0])
             zk_conn.close()
         except Exception:
             pass
+    ym_set.add(datetime.now().strftime('%Y-%m'))
+    for ym_val in sorted(ym_set, reverse=True):
+        try:
+            p_dt = datetime.strptime(ym_val, '%Y-%m')
+            m_formatted = p_dt.strftime('%B %Y')
+            if m_formatted not in avail_months:
+                avail_months.append(m_formatted)
+        except Exception:
+            pass
     if 'November 2026' not in avail_months:
-        avail_months.insert(0, 'November 2026')
+        avail_months.append('November 2026')
     if 'October 2026' not in avail_months:
-        avail_months.insert(1, 'October 2026')
+        avail_months.append('October 2026')
         
     card_punches, num_days = get_month_punches_all(year, month)
     ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}

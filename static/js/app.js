@@ -2840,7 +2840,7 @@ async function loadDailyAttendance(targetDate) {
     }
 
     if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="11" style="padding:25px; color:#2563eb; font-size:13px; text-align:center;">⏳ ZKTime.Net থেকে লাইভ পাঞ্চ ডাটা লোড করা হচ্ছে...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" style="padding:25px; color:#2563eb; font-size:13px; text-align:center;">⏳ স্থায়ী ডাটাবেজ ও ZKTeco মেশিন থেকে পাঞ্চ ডাটা লোড করা হচ্ছে...</td></tr>`;
     }
 
     try {
@@ -2883,25 +2883,59 @@ async function loadDailyAttendance(targetDate) {
             if (elOT) elOT.innerText = `${s.total_ot_hours || 0} ঘণ্টা`;
             if (elPun) elPun.innerText = `${s.total_punches || 0} টি`;
 
+            // Update live status pills & IP inputs from server response
+            const ipIn = document.getElementById('zkDeviceIpInput');
+            const portIn = document.getElementById('zkDevicePortInput');
+            const devIp = data.device_ip || '192.168.0.199';
+            const devPort = data.device_port || 4370;
+            if (ipIn && document.activeElement !== ipIn) ipIn.value = devIp;
+            if (portIn && document.activeElement !== portIn) portIn.value = devPort;
+
+            const devPill = document.getElementById('deviceStatusPill');
+            if (devPill) {
+                if (data.device_online) {
+                    devPill.style.background = '#dcfce7';
+                    devPill.style.color = '#15803d';
+                    devPill.innerHTML = `<span>🟢</span><span>মেশিন লাইভ অনলাইন (${devIp}:${devPort})</span>`;
+                } else {
+                    devPill.style.background = '#fef3c7';
+                    devPill.style.color = '#b45309';
+                    devPill.innerHTML = `<span>🟡</span><span>মেশিন অফলাইন (${devIp}:${devPort})</span>`;
+                }
+            }
+
+            const dbPill = document.getElementById('zkDbStatusPill');
+            if (dbPill) {
+                const savedCnt = data.total_saved_punches || 0;
+                const savedDays = data.total_saved_days || 0;
+                dbPill.innerHTML = `<span>💾</span><span>স্থায়ী পাঞ্চ ডাটাবেজ: ${savedCnt.toLocaleString()}টি পাঞ্চ (${savedDays} দিন) সংরক্ষিত ✅</span>`;
+            }
+
+            const latestBadge = document.getElementById('latestPunchBadge');
+            if (latestBadge) {
+                latestBadge.innerHTML = `<span>🕒</span><span>সর্বশেষ প্রাপ্ত পাঞ্চ: ${data.latest_punch || 'এখনো সিঙ্ক হয়নি'}</span>`;
+            }
+
             // If 0 punches on this date, show helper notification banner
             const noticeBox = document.getElementById('zkSyncNotice');
             if (noticeBox) {
                 if ((s.total_punches || 0) === 0) {
+                    const hasPrevDate = data.latest_available_date && data.latest_available_date !== data.date && (data.available_dates || []).length > 0;
                     noticeBox.innerHTML = `
                         <div>
-                            ⚠️ <strong>${data.date} তারিখে কোনো ফিঙ্গারপ্রিন্ট পাঞ্চ ডাটাবেজে আসেনি।</strong><br>
-                            ১. ZKTime.Net অ্যাপে গিয়ে <strong>Device &gt; Download Attendance</strong> এ ক্লিক করে মেশিন থেকে আজকের পাঞ্চ ডাউনলোড করুন।<br>
-                            ২. অথবা সর্বশেষ সংগৃহীত তারিখ <strong>${data.latest_available_date}</strong> এর রিপোর্ট দেখতে পাশের বাটনে ক্লিক করুন।
+                            ⚠️ <strong>${data.date} তারিখে কোনো ফিঙ্গারপ্রিন্ট পাঞ্চ সংরক্ষিত নেই।</strong><br>
+                            ১. মেশিন (${devIp}:${devPort}) একই নেটওয়ার্কে থাকলে <strong>⚡ মেশিন থেকে লাইভ সিঙ্ক ও সেভ</strong> বাটনে ক্লিক করুন (ZKTime.Net ছাড়াই সরাসরি সেভ হবে)।<br>
+                            ২. অথবা পেনড্রাইভ থেকে <strong>📥 USB (.dat/.csv) আপলোড</strong> করে যেকোনো তারিখের পাঞ্চ ইমপোর্ট করুন।
                         </div>
-                        <div style="display:flex; gap:8px;">
-                            <button type="button" class="btn btn-sm" onclick="loadDailyAttendance('${data.latest_available_date}')" style="background:#2563eb; color:white; font-size:12px; border:none;">📅 সর্বশেষ ডাটা (${data.latest_available_date}) দেখুন</button>
-                            <button type="button" class="btn btn-sm" onclick="loadDailyAttendance('${data.date}')" style="background:#16a34a; color:white; font-size:12px; border:none;">🔄 রিফ্রেশ</button>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            ${hasPrevDate ? `<button type="button" class="btn btn-sm" onclick="loadDailyAttendance('${data.latest_available_date}')" style="background:#2563eb; color:white; font-size:12px; border:none;">📅 সর্বশেষ ডাটা (${data.latest_available_date}) দেখুন</button>` : ''}
+                            <button type="button" class="btn btn-sm" onclick="syncZKLivePunches()" style="background:#16a34a; color:white; font-size:12px; border:none;">⚡ লাইভ সিঙ্ক</button>
                         </div>
                     `;
                 } else {
                     noticeBox.innerHTML = `
                         <div>
-                            ✅ <strong>${data.date} তারিখের মোট ${s.total_punches} টি ফিঙ্গারপ্রিন্ট পাঞ্চ সফলভাবে প্রদর্শিত হচ্ছে।</strong>
+                            ✅ <strong>${data.date} তারিখের মোট ${s.total_punches} টি ফিঙ্গারপ্রিন্ট পাঞ্চ স্থায়ী ডাটাবেজ থেকে প্রদর্শিত হচ্ছে।</strong>
                         </div>
                         <button type="button" class="btn btn-sm btn-primary" onclick="loadDailyAttendance()" style="background:#16a34a; border:none; color:white; font-size:12px;">🔄 রিফ্রেশ করুন</button>
                     `;
@@ -2928,10 +2962,65 @@ function onQuickDateSelectChanged() {
     }
 }
 
-async function syncZKLivePunches() {
+async function saveZKSettings() {
+    const ipEl = document.getElementById('zkDeviceIpInput');
+    const portEl = document.getElementById('zkDevicePortInput');
+    const device_ip = ipEl ? ipEl.value.trim() : '192.168.0.199';
+    const device_port = portEl ? parseInt(portEl.value, 10) || 4370 : 4370;
+    try {
+        const res = await fetch('/api/zk-settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ device_ip, device_port })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+            await loadDailyAttendance();
+        } else {
+            alert('⚠️ সেটিংস সেভ করা যায়নি।');
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function uploadUsbPunchFile(inputEl) {
+    if (!inputEl || !inputEl.files || !inputEl.files[0]) return;
+    const file = inputEl.files[0];
     const noticeBox = document.getElementById('zkSyncNotice');
     if (noticeBox) {
-        noticeBox.innerHTML = `<div>⏳ <strong>ZKTeco মেশিন (192.168.0.199:4370) থেকে সরাসরি লাইভ পাঞ্চ ডাউনলোড করা হচ্ছে... অনুগ্রহ করে ২-৩ সেকেন্ড অপেক্ষা করুন।</strong></div>`;
+        noticeBox.innerHTML = `<div>⏳ <strong>USB ফাইল (${file.name}) থেকে পাঞ্চ ডেটা পড়া এবং স্থায়ী ডাটাবেজে সেভ করা হচ্ছে...</strong></div>`;
+    }
+    try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/import-usb-punches', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+            const latestDate = data.latest_punch ? data.latest_punch.slice(0, 10) : '';
+            await loadDailyAttendance(latestDate || undefined);
+        } else {
+            alert(`⚠️ ${data.message || 'ফাইল ইমপোর্ট ব্যর্থ হয়েছে।'}`);
+            await loadDailyAttendance();
+        }
+    } catch (e) {
+        console.error('USB import error:', e);
+        alert('❌ USB ফাইল আপলোড করতে সমস্যা হয়েছে।');
+        await loadDailyAttendance();
+    } finally {
+        inputEl.value = '';
+    }
+}
+
+async function syncZKLivePunches() {
+    const ipEl = document.getElementById('zkDeviceIpInput');
+    const portEl = document.getElementById('zkDevicePortInput');
+    const devLabel = `${ipEl ? ipEl.value.trim() : '192.168.0.199'}:${portEl ? portEl.value.trim() : '4370'}`;
+    const noticeBox = document.getElementById('zkSyncNotice');
+    if (noticeBox) {
+        noticeBox.innerHTML = `<div>⏳ <strong>ZKTeco মেশিন (${devLabel}) থেকে সরাসরি লাইভ পাঞ্চ ডাউনলোড ও স্থায়ী ডাটাবেজে সেভ করা হচ্ছে... অনুগ্রহ করে ২-৫ সেকেন্ড অপেক্ষা করুন।</strong></div>`;
     }
     try {
         const res = await fetch('/api/sync-zk-device', { method: 'POST' });
@@ -2952,26 +3041,40 @@ async function syncZKLivePunches() {
 async function checkZKDevice() {
     const statusMsg = document.getElementById('syncStatusMsg');
     const pill = document.getElementById('deviceStatusPill');
+    const ipEl = document.getElementById('zkDeviceIpInput');
+    const portEl = document.getElementById('zkDevicePortInput');
+    const devLabel = `${ipEl ? ipEl.value.trim() : '192.168.0.199'}:${portEl ? portEl.value.trim() : '4370'}`;
 
     if (statusMsg) {
-        statusMsg.innerText = '⏳ ZKTeco ডিভাইসে (192.168.0.199:4370) কানেকশন টেস্ট করা হচ্ছে...';
+        statusMsg.innerText = `⏳ ZKTeco ডিভাইসে (${devLabel}) কানেকশন টেস্ট করা হচ্ছে...`;
         statusMsg.style.color = '#2563eb';
     }
 
     try {
         const res = await fetch('/api/check-zk-device');
         const data = await res.json();
+        const ipPort = `${data.device_ip || '192.168.0.199'}:${data.device_port || 4370}`;
 
         if (pill) {
             if (data.device_online) {
                 pill.style.background = '#dcfce7';
                 pill.style.color = '#15803d';
-                pill.innerHTML = `<span>🟢</span><span>মেশিন লাইভ অনলাইন (192.168.0.199:4370)</span>`;
+                pill.innerHTML = `<span>🟢</span><span>মেশিন লাইভ অনলাইন (${ipPort})</span>`;
             } else {
                 pill.style.background = '#fef3c7';
                 pill.style.color = '#b45309';
-                pill.innerHTML = `<span>🟡</span><span>মেশিন অফলাইন (192.168.0.199:4370)</span>`;
+                pill.innerHTML = `<span>🟡</span><span>মেশিন অফলাইন (${ipPort})</span>`;
             }
+        }
+
+        const dbPill = document.getElementById('zkDbStatusPill');
+        if (dbPill) {
+            dbPill.innerHTML = `<span>💾</span><span>স্থায়ী পাঞ্চ ডাটাবেজ: ${(data.total_saved_punches || 0).toLocaleString()}টি পাঞ্চ (${data.total_saved_days || 0} দিন) সংরক্ষিত ✅</span>`;
+        }
+
+        const latestBadge = document.getElementById('latestPunchBadge');
+        if (latestBadge) {
+            latestBadge.innerHTML = `<span>🕒</span><span>সর্বশেষ প্রাপ্ত পাঞ্চ: ${data.latest_punch || 'এখনো সিঙ্ক হয়নি'}</span>`;
         }
 
         if (statusMsg) {
@@ -2979,7 +3082,7 @@ async function checkZKDevice() {
             statusMsg.style.color = data.device_online ? '#16a34a' : '#b45309';
         }
 
-        alert(`ডিভাইস স্ট্যাটাস:\nআইপি: ${data.device_ip}:${data.device_port}\nকানেকশন: ${data.device_online ? 'সফল (অনলাইন)' : 'আনরিচেবল (অফলাইন)'}\nZKTime.Net ডাটাবেজ: ${data.zk_db_connected ? 'সংযুক্ত' : 'পাওয়া যায়নি'}\nমোট পাঞ্চ রেকর্ড: ${data.total_db_punches}`);
+        alert(`ডিভাইস স্ট্যাটাস:\nআইপি: ${ipPort}\nকানেকশন: ${data.device_online ? 'সফল (অনলাইন)' : 'আনরিচেবল (অফলাইন)'}\nস্থায়ী ডাটাবেজ (biometric_punches): ${data.total_saved_punches || 0}টি পাঞ্চ (${data.total_saved_days || 0} দিন)\nসর্বশেষ পাঞ্চ: ${data.latest_punch || 'নেই'}`);
     } catch (e) {
         console.error('Check ZK Device error:', e);
         if (statusMsg) {

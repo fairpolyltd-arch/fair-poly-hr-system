@@ -2387,7 +2387,7 @@
 <div class="card-header flex-between" style="flex-wrap:wrap; gap:12px;">
                     <div>
                         <h2>📅 দৈনিক হাজিরা ও লাইভ পাঞ্চ মনিটরিং (Daily Attendance Report)</h2>
-                        <p class="text-muted">ZKTime.Net ডাটাবেজ ও ZKTeco পাঞ্চ মেশিন (IP: <strong>192.168.0.199</strong>) থেকে রিয়েল-টাইম ফিঙ্গারপ্রিন্ট ইন/আউট মনিটরিং।</p>
+                        <p class="text-muted">ZKTime.Net ছাড়াই সরাসরি ZKTeco পাঞ্চ মেশিন (LAN) বা USB (.dat) ফাইল থেকে পাঞ্চ সংগ্রহ ও <strong>personal_files.db</strong>-তে স্থায়ী সংরক্ষণ।</p>
                     </div>
                     <div class="header-actions" style="display:flex; gap:10px; align-items:center;">
                         <button class="btn btn-primary" onclick="window.print()">🖨️ দৈনিক হাজিরা প্রিন্ট করুন</button>
@@ -2409,11 +2409,21 @@
                             </select>
                         </div>
                         <div>
-                            <button type="button" class="btn btn-primary" style="padding:10px 18px; font-weight:bold; font-size:13px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncZKLivePunches()">⚡ মেশিন থেকে লাইভ পাঞ্চ সিঙ্ক করুন</button>
-                        <button type="button" class="btn btn-secondary" style="padding:10px 16px; font-weight:600; font-size:13px; cursor:pointer;" onclick="loadDailyAttendance()">🔄 রিফ্রেশ ডাটা</button>
+                            <button type="button" class="btn btn-primary" style="padding:10px 18px; font-weight:bold; font-size:13px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncZKLivePunches()">⚡ মেশিন থেকে লাইভ সিঙ্ক ও সেভ</button>
+                            <button type="button" class="btn btn-secondary" style="padding:10px 14px; font-weight:600; font-size:13px; cursor:pointer;" onclick="document.getElementById('usbPunchFileInput').click()">📥 USB (.dat/.csv) আপলোড</button>
+                            <input type="file" id="usbPunchFileInput" accept=".dat,.txt,.csv" style="display:none;" onchange="uploadUsbPunchFile(this)">
+                            <button type="button" class="btn btn-secondary" style="padding:10px 14px; font-weight:600; font-size:13px; cursor:pointer;" onclick="loadDailyAttendance()">🔄 রিফ্রেশ</button>
                         </div>
-                        <div>
-                            <button type="button" class="btn btn-secondary" style="padding:10px 18px; font-weight:bold; font-size:13px; cursor:pointer;" onclick="checkZKDevice()">📡 মেশিন পিং টেস্ট (192.168.0.199)</button>
+                        <div style="display:flex; align-items:flex-end; gap:6px;">
+                            <div>
+                                <label style="font-weight:600; display:block; margin-bottom:4px; font-size:11.5px; color:#475569;">🌐 মেশিন IP : Port</label>
+                                <div style="display:flex; gap:4px;">
+                                    <input type="text" id="zkDeviceIpInput" value="192.168.0.199" style="width:125px; padding:8px; background:white; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:600;">
+                                    <input type="number" id="zkDevicePortInput" value="4370" style="width:68px; padding:8px; background:white; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:600;">
+                                    <button type="button" class="btn btn-secondary" style="padding:8px 10px; font-size:12px; font-weight:600; cursor:pointer;" onclick="saveZKSettings()">💾 সেভ</button>
+                                    <button type="button" class="btn btn-secondary" style="padding:8px 12px; font-weight:bold; font-size:12px; cursor:pointer;" onclick="checkZKDevice()">📡 পিং টেস্ট</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -2421,23 +2431,23 @@
                     <div style="margin-top:14px; display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
                         <div id="deviceStatusPill" style="display:inline-flex; align-items:center; gap:8px; padding:6px 14px; border-radius:20px; background:#e0f2fe; color:#0369a1; font-size:13px; font-weight:600;">
                             <span>🌐</span>
-                            <span>মেশিন আইপি: 192.168.0.199:4370 (F19/ID)</span>
+                            <span>মেশিন আইপি: 192.168.0.199:4370</span>
                         </div>
                         <div id="zkDbStatusPill" style="display:inline-flex; align-items:center; gap:8px; padding:6px 14px; border-radius:20px; background:#ecfdf5; color:#047857; font-size:13px; font-weight:600;">
                             <span>💾</span>
-                            <span>ZKTime.Net ডাটাবেজ: ১২৭,১১৫টি পাঞ্চ রেকর্ড সংরক্ষিত ✅</span>
+                            <span>স্থায়ী পাঞ্চ ডাটাবেজ: লোড হচ্ছে...</span>
                         </div>
                         <div id="latestPunchBadge" style="display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:20px; background:#fef3c7; color:#92400e; font-size:12px; font-weight:600;">
                             <span>🕒</span>
-                            <span>সর্বশেষ প্রাপ্ত পাঞ্চ: 2026-10-06 12:59 PM</span>
+                            <span>সর্বশেষ প্রাপ্ত পাঞ্চ: —</span>
                         </div>
                     </div>
                     
                     <div id="zkSyncNotice" style="margin-top:12px; padding:10px 14px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#92400e; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                         <div>
-                            <strong>💡 আজকের লাইভ পাঞ্চ দেখার উপায়:</strong> আপনার ডেস্কটপে চালু থাকা <code>ZKTime.Net</code> সফটওয়্যারে গিয়ে <strong>Device &gt; Download Attendance</strong> (পাঞ্চ ডাউনলোড) করুন। ডাউনলোড হওয়ামাত্রই এই পাতায় সাথে সাথে আজকের সকল ফিঙ্গারপ্রিন্ট ডাটা চলে আসবে।
+                            <strong>💡 সরাসরি পাঞ্চ সংগ্রহের উপায় (ZKTime.Net ছাড়াই):</strong> মেশিন একই LAN-এ থাকলে <strong>⚡ মেশিন থেকে লাইভ সিঙ্ক ও সেভ</strong> বাটনে ক্লিক করুন — সব পাঞ্চ স্থায়ীভাবে <code>personal_files.db</code>-তে সেভ হয়ে যাবে। অথবা পেনড্রাইভ থেকে <strong>📥 USB (.dat/.csv) আপলোড</strong> করুন।
                         </div>
-                        <button type="button" class="btn btn-sm btn-primary" onclick="loadDailyAttendance()" style="background:#b45309; border:none; color:white; font-size:12px;">🔄 রিফ্রেশ করুন</button>
+                        <button type="button" class="btn btn-sm btn-primary" onclick="syncZKLivePunches()" style="background:#16a34a; border:none; color:white; font-size:12px;">⚡ লাইভ সিঙ্ক</button>
                     </div>
                 </div>
 
@@ -2943,7 +2953,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261207b"></script>
+    <script src="/static/js/app.js?v=20261208"></script>
 
     <!-- INDIVIDUAL MONTHLY ATTENDANCE MODAL (1-CLICK DETAIL) -->
     <div id="individualMonthlyAttModal" class="modal-overlay" onclick="closeIndividualMonthlyAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.7); z-index:99999; justify-content:center; align-items:center;">
