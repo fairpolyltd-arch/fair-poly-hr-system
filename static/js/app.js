@@ -3175,7 +3175,9 @@ function renderDailyAttendanceTable(records) {
         }
 
         let shiftBadge = '-';
-        if (r.shift_type === 'Day') {
+        if (r.is_friday_duty) {
+            shiftBadge = `<span style="background:#fef3c7; color:#92400e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #fcd34d; display:inline-block; white-space:nowrap;">📅 শুক্রবার ডিউটি</span>`;
+        } else if (r.shift_type === 'Day') {
             shiftBadge = `<span style="background:#fefce8; color:#854d0e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #fef08a; display:inline-block; white-space:nowrap;">☀️ ডে শিফট</span>`;
         } else if (r.shift_type === 'Night') {
             shiftBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #ddd6fe; display:inline-block; white-space:nowrap;">🌙 নাইট শিফট</span>`;
@@ -3205,7 +3207,10 @@ function renderDailyAttendanceTable(records) {
                 <td style="border:1px solid #cbd5e1; padding:5px 4px; font-weight:bold;">${r.punch_count}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px;">${statusBadge}</td>
                 <td class="no-print" style="border:1px solid #cbd5e1; padding:4px 6px; white-space:nowrap;">
-                    <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" onclick="openIndividualMonthlyAttModal('${r.card_no}')" title="১-ক্লিকে এই কর্মীর পুরো মাসের হাজিরা দেখুন">
+                    <button type="button" class="btn btn-sm" style="background:#7c3aed; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:4px;" onclick="openManualAttModal('${r.card_no}')" title="ম্যানুয়াল ইন/আউট বা শুক্রবার ডিউটি সেট করুন">
+                        ✏️ ইন/আউট
+                    </button>
+                    <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" onclick="openIndividualMonthlyAttModal('${r.card_no}')" title="১-ক্লিকে এই কর্মীর পুরো মাসের হাজিরা দেখুন">
                         👁️ বিস্তারিত
                     </button>
                 </td>
@@ -3214,6 +3219,237 @@ function renderDailyAttendanceTable(records) {
     });
 
     tbody.innerHTML = rowsHtml;
+}
+
+function _ampmTo24h(tStr) {
+    if (!tStr) return '';
+    const m = String(tStr).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (!m) return '';
+    let hh = parseInt(m[1], 10);
+    const mm = m[2];
+    const ap = m[3].toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12;
+    if (ap === 'AM' && hh === 12) hh = 0;
+    return `${String(hh).padStart(2, '0')}:${mm}`;
+}
+
+function openManualAttModal(cardNo) {
+    const modal = document.getElementById('manualAttModal');
+    if (!modal) return;
+
+    const dateInput = document.getElementById('dailyAttDateInput');
+    const curDate = (dateInput && dateInput.value) ? dateInput.value : new Date().toISOString().slice(0, 10);
+    const manDate = document.getElementById('man_date');
+    if (manDate) manDate.value = curDate;
+
+    // Populate employee dropdown
+    const empSel = document.getElementById('man_emp_id');
+    if (empSel) {
+        const list = (currentDailyAttRecords && currentDailyAttRecords.length > 0)
+            ? currentDailyAttRecords.map(r => ({ id: r.card_no, name: r.name, sec: r.section }))
+            : (allEmployees || []).map(e => ({ id: e.emp_id_en, name: e.name_bn || e.name_en, sec: e.section_en }));
+        empSel.innerHTML = list.map(e => `<option value="${e.id}">${e.id} — ${e.name} (${e.sec || ''})</option>`).join('');
+    }
+
+    const modeEl = document.getElementById('man_mode');
+    if (modeEl) modeEl.value = 'single';
+    onManualAttModeChange();
+
+    const delBtn = document.getElementById('btnDeleteManualAtt');
+    if (delBtn) delBtn.style.display = 'none';
+
+    let existingRec = null;
+    if (cardNo && currentDailyAttRecords) {
+        existingRec = currentDailyAttRecords.find(r => String(r.card_no) === String(cardNo));
+    }
+
+    if (cardNo && empSel) empSel.value = String(cardNo);
+
+    const shiftEl = document.getElementById('man_shift');
+    const inEl = document.getElementById('man_in_time');
+    const outEl = document.getElementById('man_out_time');
+    const otEl = document.getElementById('man_ot_override');
+    const noteEl = document.getElementById('man_note');
+
+    if (existingRec && existingRec.is_manual) {
+        if (shiftEl) shiftEl.value = existingRec.shift_type === 'Night' ? 'Night' : 'Day';
+        if (inEl) inEl.value = existingRec.manual_in_raw || _ampmTo24h(existingRec.in_time) || '08:00';
+        if (outEl) outEl.value = existingRec.manual_out_raw || _ampmTo24h(existingRec.out_time) || '17:00';
+        if (otEl) otEl.value = (existingRec.manual_ot_override !== null && existingRec.manual_ot_override !== undefined) ? existingRec.manual_ot_override : '';
+        if (noteEl) noteEl.value = existingRec.manual_note || '';
+        if (delBtn) delBtn.style.display = 'inline-block';
+    } else if (existingRec) {
+        const isNight = existingRec.shift_type === 'Night';
+        if (shiftEl) shiftEl.value = isNight ? 'Night' : 'Day';
+        if (inEl) inEl.value = _ampmTo24h(existingRec.in_time) || (isNight ? '20:00' : '08:00');
+        if (outEl) outEl.value = _ampmTo24h(existingRec.out_time) || (isNight ? '04:00' : '17:00');
+        if (otEl) otEl.value = '';
+        if (noteEl) noteEl.value = '';
+    } else {
+        if (shiftEl) shiftEl.value = 'Day';
+        if (inEl) inEl.value = '08:00';
+        if (outEl) outEl.value = '17:00';
+        if (otEl) otEl.value = '';
+        if (noteEl) noteEl.value = '';
+    }
+
+    onManualDateChange();
+    modal.style.display = 'flex';
+}
+
+function closeManualAttModal(e) {
+    if (e && e.target && e.target.id !== 'manualAttModal') return;
+    const modal = document.getElementById('manualAttModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function onManualAttModeChange() {
+    const mode = document.getElementById('man_mode')?.value || 'single';
+    const singleWrap = document.getElementById('man_single_wrap');
+    const secWrap = document.getElementById('man_section_wrap');
+    const delBtn = document.getElementById('btnDeleteManualAtt');
+    if (singleWrap) singleWrap.style.display = (mode === 'single') ? 'block' : 'none';
+    if (secWrap) secWrap.style.display = (mode === 'section') ? 'block' : 'none';
+    if (delBtn && mode === 'section') delBtn.style.display = 'none';
+}
+
+function onManualDateChange() {
+    const dVal = document.getElementById('man_date')?.value;
+    const banner = document.getElementById('man_friday_banner');
+    const friChk = document.getElementById('man_is_friday');
+    if (!dVal) return;
+    const parts = dVal.split('-').map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    const isFri = (dt.getDay() === 5); // Friday
+    if (banner) banner.style.display = isFri ? 'block' : 'none';
+    if (friChk) friChk.checked = isFri;
+}
+
+function onManualShiftChange() {
+    const sh = document.getElementById('man_shift')?.value || 'Day';
+    const inEl = document.getElementById('man_in_time');
+    const outEl = document.getElementById('man_out_time');
+    if (sh === 'Night') {
+        if (inEl && inEl.value === '08:00') inEl.value = '20:00';
+        if (outEl && outEl.value === '17:00') outEl.value = '04:00';
+    } else {
+        if (inEl && inEl.value === '20:00') inEl.value = '08:00';
+        if (outEl && (outEl.value === '04:00' || outEl.value === '05:00')) outEl.value = '17:00';
+    }
+}
+
+async function saveManualAttendance(e) {
+    e.preventDefault();
+    const mode = document.getElementById('man_mode')?.value || 'single';
+    const att_date = document.getElementById('man_date')?.value || '';
+    const shift_type = document.getElementById('man_shift')?.value || 'Day';
+    const in_time = document.getElementById('man_in_time')?.value || '';
+    const out_time = document.getElementById('man_out_time')?.value || '';
+    const is_friday_duty = document.getElementById('man_is_friday')?.checked || false;
+    const ot_hours_override = document.getElementById('man_ot_override')?.value ?? '';
+    const note = document.getElementById('man_note')?.value || '';
+
+    const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note };
+    if (mode === 'section') {
+        payload.section = document.getElementById('man_section')?.value || '';
+    } else {
+        payload.emp_id = document.getElementById('man_emp_id')?.value || '';
+    }
+
+    try {
+        const res = await fetch('/api/manual-attendance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+            closeManualAttModal();
+            await loadDailyAttendance(att_date);
+        } else {
+            alert(`⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
+        }
+    } catch (err) {
+        console.error('Manual attendance save error:', err);
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function deleteManualAttendance() {
+    const emp_id = document.getElementById('man_emp_id')?.value || '';
+    const att_date = document.getElementById('man_date')?.value || '';
+    if (!emp_id || !att_date) return;
+    if (!confirm(`আইডি ${emp_id} এর ${att_date} তারিখের ম্যানুয়াল ইন/আউট মুছে ফেলবেন? (আগের বায়োমেট্রিক পাঞ্চ থাকলে তা আবার দেখাবে)`)) return;
+
+    try {
+        const res = await fetch('/api/manual-attendance', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emp_id, att_date })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+            closeManualAttModal();
+            await loadDailyAttendance(att_date);
+        } else {
+            alert(`⚠️ ${data.message}`);
+        }
+    } catch (err) {
+        alert('❌ ডিলিট করতে সমস্যা হয়েছে।');
+    }
+}
+
+async function transferCurrentEmployeeToMachine() {
+    const formIdEl = document.getElementById('emp_id_en');
+    const empId = (formIdEl && formIdEl.value.trim()) || (currentEmployee && currentEmployee.emp_id_en) || '';
+    if (!empId) {
+        alert('⚠️ আগে কর্মীর আইডি (ID) লিখে ফরমটি সংরক্ষণ (💾 সংরক্ষণ) করুন।');
+        return;
+    }
+    if (!confirm(`কর্মী ID: ${empId} কে ZKTeco ফিঙ্গার মেশিনে ট্রান্সফার করবেন?\n(আগে ফরম সেভ করা না থাকলে আগে 💾 সংরক্ষণ বাটনে ক্লিক করে নিন)`)) return;
+
+    try {
+        const res = await fetch('/api/zk-transfer-user', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emp_id: empId })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+        } else {
+            alert(`⚠️ ${data.message || 'ট্রান্সফার ব্যর্থ হয়েছে।'}`);
+        }
+    } catch (e) {
+        alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function transferAllMissingUsersToMachine() {
+    if (!confirm('ডাটাবেজের যে সকল নতুন কর্মীর ID এখনো ZKTeco ফিঙ্গার মেশিনে নেই, তাদের সবার ID ও নাম মেশিনে ট্রান্সফার করবেন?\n(আগের কর্মীদের ফিঙ্গারপ্রিন্ট সম্পূর্ণ নিরাপদ থাকবে)')) return;
+    const noticeBox = document.getElementById('zkSyncNotice');
+    if (noticeBox) {
+        noticeBox.innerHTML = `<div>⏳ <strong>নতুন কর্মীদের ID ZKTeco মেশিনে ট্রান্সফার করা হচ্ছে... অনুগ্রহ করে অপেক্ষা করুন।</strong></div>`;
+    }
+    try {
+        const res = await fetch('/api/zk-transfer-user', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ all_missing: true })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(`✅ ${data.message}`);
+        } else {
+            alert(`⚠️ ${data.message || 'ট্রান্সফার ব্যর্থ হয়েছে।'}`);
+        }
+        await loadDailyAttendance();
+    } catch (e) {
+        alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি।');
+        await loadDailyAttendance();
+    }
 }
 
 function exportDailyAttendanceToExcel() {

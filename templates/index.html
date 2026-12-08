@@ -51,6 +51,9 @@
             <button class="btn btn-success" onclick="saveEmployeeData()">
                 <span>💾</span> সংরক্ষণ
             </button>
+            <button class="btn btn-secondary" onclick="transferCurrentEmployeeToMachine()" title="বর্তমান কর্মীর ID ও নাম ZKTeco ফিঙ্গার মেশিনে পাঠান" style="background:#0f766e; color:white; border-color:#0f766e;">
+                <span>📤</span> মেশিনে ID পাঠান
+            </button>
             <button class="btn btn-print" onclick="window.print()">
                 <span>🖨️</span> প্রিন্ট
             </button>
@@ -2408,8 +2411,10 @@
                                 <option value="">তারিখ নির্বাচন করুন...</option>
                             </select>
                         </div>
-                        <div>
-                            <button type="button" class="btn btn-primary" style="padding:10px 18px; font-weight:bold; font-size:13px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncZKLivePunches()">⚡ মেশিন থেকে লাইভ সিঙ্ক ও সেভ</button>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                            <button type="button" class="btn btn-primary" style="padding:10px 16px; font-weight:bold; font-size:13px; background:#16a34a; color:white; border-radius:6px; cursor:pointer;" onclick="syncZKLivePunches()">⚡ মেশিন থেকে লাইভ সিঙ্ক ও সেভ</button>
+                            <button type="button" class="btn btn-primary" style="padding:10px 14px; font-weight:bold; font-size:13px; background:#7c3aed; color:white; border-radius:6px; cursor:pointer;" onclick="openManualAttModal()">✏️ ম্যানুয়াল ইন/আউট / শুক্রবার ডিউটি</button>
+                            <button type="button" class="btn btn-secondary" style="padding:10px 14px; font-weight:600; font-size:13px; background:#0f766e; color:white; border-color:#0f766e; cursor:pointer;" onclick="transferAllMissingUsersToMachine()" title="ডাটাবেজের নতুন কর্মীদের ID ফিঙ্গার মেশিনে ট্রান্সফার করুন">📤 নতুন ID মেশিনে পাঠান</button>
                             <button type="button" class="btn btn-secondary" style="padding:10px 14px; font-weight:600; font-size:13px; cursor:pointer;" onclick="document.getElementById('usbPunchFileInput').click()">📥 USB (.dat/.csv) আপলোড</button>
                             <input type="file" id="usbPunchFileInput" accept=".dat,.txt,.csv" style="display:none;" onchange="uploadUsbPunchFile(this)">
                             <button type="button" class="btn btn-secondary" style="padding:10px 14px; font-weight:600; font-size:13px; cursor:pointer;" onclick="loadDailyAttendance()">🔄 রিফ্রেশ</button>
@@ -2953,7 +2958,95 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261208d"></script>
+    <script src="/static/js/app.js?v=20261208e"></script>
+
+    <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
+    <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
+        <div class="modal-content" onclick="event.stopPropagation()" style="background:#ffffff; max-width:560px; width:94%; border-radius:12px; overflow:hidden; box-shadow:0 25px 50px -12px rgba(0,0,0,0.35);">
+            <div class="modal-header" style="background:#5b21b6; color:white; padding:14px 20px; display:flex; justify-content:space-between; align-items:center;">
+                <h3 style="margin:0; font-size:16px;">✏️ ম্যানুয়াল ইন/আউট ও শুক্রবার ডিউটি এন্ট্রি</h3>
+                <button type="button" onclick="closeManualAttModal()" style="background:none; border:none; color:white; font-size:22px; cursor:pointer; line-height:1;">&times;</button>
+            </div>
+            <div style="padding:18px 20px;">
+                <form id="manualAttForm" onsubmit="saveManualAttendance(event)">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px;">এন্ট্রির ধরন (Mode):</label>
+                            <select id="man_mode" onchange="onManualAttModeChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                                <option value="single">👤 একজন কর্মী (Single Worker)</option>
+                                <option value="section">👥 পুরো সেকশন (Section Bulk)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px;">📅 তারিখ (Date):</label>
+                            <input type="date" id="man_date" required onchange="onManualDateChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:600;">
+                        </div>
+
+                        <div class="form-group" id="man_single_wrap" style="grid-column:span 2;">
+                            <label style="font-weight:600; font-size:12.5px;">কর্মী নির্বাচন (Employee):</label>
+                            <select id="man_emp_id" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;"></select>
+                        </div>
+                        <div class="form-group" id="man_section_wrap" style="grid-column:span 2; display:none;">
+                            <label style="font-weight:600; font-size:12.5px;">সেকশন নির্বাচন (Section):</label>
+                            <select id="man_section" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                                <option value="Cartoon">Cartoon</option>
+                                <option value="Crochet">Crochet</option>
+                                <option value="Poly">Poly</option>
+                                <option value="Jacquard">Jacquard</option>
+                                <option value="Factory staff">Factory staff</option>
+                                <option value="Head Office">Head Office</option>
+                                <option value="all">সকল কর্মী (All Sections)</option>
+                            </select>
+                        </div>
+
+                        <div id="man_friday_banner" style="grid-column:span 2; display:none; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 12px; border-radius:6px; font-size:12.5px; font-weight:600;">
+                            📅 নির্বাচিত তারিখটি <strong>শুক্রবার (Friday)</strong>! সেভ করলে এটি শুক্রবার বিশেষ ডিউটি হিসেবে হাজিরা ও স্যালারি শিটে যুক্ত হবে।
+                        </div>
+
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px;">শিফট (Shift):</label>
+                            <select id="man_shift" onchange="onManualShiftChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                                <option value="Day">☀️ ডে শিফট (08:00 AM - 05:00 PM)</option>
+                                <option value="Night">🌙 নাইট শিফট (08:00 PM - 05:00 AM)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="display:flex; align-items:center; padding-top:20px;">
+                            <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; color:#5b21b6; cursor:pointer;">
+                                <input type="checkbox" id="man_is_friday" style="width:16px; height:16px;">
+                                📅 শুক্রবার ডিউটি (Friday Duty)
+                            </label>
+                        </div>
+
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px; color:#047857;">🟢 ইন টাইম (In Time - AM/PM):</label>
+                            <input type="time" id="man_in_time" value="08:00" style="width:100%; padding:8px; border:1px solid #10b981; border-radius:6px; font-size:14px; font-weight:600;">
+                        </div>
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px; color:#1d4ed8;">🔵 আউট টাইম (Out Time - AM/PM):</label>
+                            <input type="time" id="man_out_time" value="17:00" style="width:100%; padding:8px; border:1px solid #3b82f6; border-radius:6px; font-size:14px; font-weight:600;">
+                        </div>
+
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px;">⚡ ওটি ঘণ্টা (ঐচ্ছিক — খালি রাখলে অটো):</label>
+                            <input type="number" id="man_ot_override" step="0.5" min="0" max="16" placeholder="অটো হিসাব" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                        </div>
+                        <div class="form-group">
+                            <label style="font-weight:600; font-size:12.5px;">📝 মন্তব্য / কারণ (Note):</label>
+                            <input type="text" id="man_note" placeholder="যেমন: শুক্রবার ডিউটি / পাঞ্চ মিস" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                        </div>
+                    </div>
+
+                    <div style="margin-top:16px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid #e2e8f0; padding-top:12px;">
+                        <button type="button" id="btnDeleteManualAtt" onclick="deleteManualAttendance()" style="display:none; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:8px 14px; border-radius:6px; font-weight:600; cursor:pointer; font-size:12.5px;">🗑️ ম্যানুয়াল মুছুন</button>
+                        <div style="display:flex; gap:8px; margin-left:auto;">
+                            <button type="button" class="btn btn-secondary" onclick="closeManualAttModal()">বাতিল</button>
+                            <button type="submit" class="btn btn-success" style="background:#7c3aed; border-color:#7c3aed; color:white; font-weight:bold;">💾 ম্যানুয়াল হাজিরা সেভ করুন</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
 
     <!-- INDIVIDUAL MONTHLY ATTENDANCE MODAL (1-CLICK DETAIL) -->
     <div id="individualMonthlyAttModal" class="modal-overlay" onclick="closeIndividualMonthlyAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.7); z-index:99999; justify-content:center; align-items:center;">

@@ -283,6 +283,24 @@ def init_db():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_biometric_punches_date ON biometric_punches(punch_date)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_biometric_punches_pin_time ON biometric_punches(emp_pin, punch_time)')
 
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS manual_attendance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        emp_id TEXT NOT NULL,
+        att_date TEXT NOT NULL,
+        shift_type TEXT DEFAULT 'Day',
+        in_time TEXT DEFAULT '',
+        out_time TEXT DEFAULT '',
+        is_friday_duty INTEGER DEFAULT 0,
+        ot_hours_override REAL,
+        note TEXT DEFAULT '',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(emp_id, att_date)
+    )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_manual_att_date ON manual_attendance(att_date)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_manual_att_emp_date ON manual_attendance(emp_id, att_date)')
+
     # Migration for ZKTeco device IP/Port in factory_settings
     cursor.execute("PRAGMA table_info(factory_settings)")
     fs_cols = [row[1] for row in cursor.fetchall()]
@@ -1715,6 +1733,240 @@ def sync_punches_from_device(force=False):
         device_att_cache['last_error'] = last_err
         return device_att_cache.get('punches_by_date', {}), device_att_cache.get('all_dates', []), False
 
+@app.route('/api/zk-transfer-user', methods=['POST'])
+def api_zk_transfer_user():
+    """
+    Transfer a newly added employee (or all missing DB employees) to the ZKTeco F19/ID machine
+    using pyzk set_user(), preserving existing users and fingerprints.
+    """
+    data = request.json or {}
+    emp_id_arg = str(data.get('emp_id', '')).strip()
+    all_missing = bool(data.get('all_missing', False))
+
+    conn_db = get_db()
+    cur_db = conn_db.cursor()
+    if all_missing:
+        rows = cur_db.execute("SELECT emp_id_en, name_en, name_bn FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC").fetchall()
+    elif emp_id_arg:
+        rows = cur_db.execute(
+            "SELECT emp_id_en, name_en, name_bn FROM employees WHERE emp_id_en = ? OR emp_id_bn = ?",
+            (emp_id_arg, emp_id_arg)
+        ).fetchall()
+    else:
+        conn_db.close()
+        return jsonify({'success': False, 'message': 'কর্মীর আইডি দেওয়া হয়নি।'}), 400
+    conn_db.close()
+
+    if not rows:
+        return jsonify({'success': False, 'message': f'ডাটাবেজে আইডি {emp_id_arg} পাওয়া যায়নি। আগে কর্মী সংরক্ষণ (Save) করুন।'}), 404
+
+    device_ip, device_port = get_zk_device_config()
+    transferred = []
+    already_existed = []
+    failed = []
+    last_err = ''
+
+    with zk_sync_lock:
+        zk_conn = None
+        for use_udp in (False, True):
+            try:
+                zk_conn = _open_zk_connection(device_ip, device_port, timeout=15, force_udp=use_udp)
+                last_err = ''
+                break
+            except Exception as ex:
+                last_err = str(ex)
+                zk_conn = None
+
+        if not zk_conn:
+            return jsonify({
+                'success': False,
+                'message': f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({last_err or "অফলাইন"})। মেশিন অনলাইন আছে কিনা চেক করুন।'
+            }), 503
+
+        try:
+            existing_users = zk_conn.get_users() or []
+            existing_by_pin = {str(u.user_id).strip(): u for u in existing_users}
+            used_uids = {int(u.uid) for u in existing_users if u.uid is not None}
+            next_uid = (max(used_uids) + 1) if used_uids else 1
+
+            for r in rows:
+                pin = str(r[0] or '').strip()
+                if not pin or not pin.isdigit():
+                    continue
+                raw_name = str(r[1] or r[2] or f'EMP {pin}')
+                ascii_name = re.sub(r'[^\x20-\x7E]', '', raw_name).strip()[:24] or f'EMP {pin}'
+
+                if pin in existing_by_pin:
+                    if all_missing:
+                        already_existed.append(pin)
+                        continue
+                    # Single-worker explicit transfer: update name safely using existing uid (preserves fingerprints!)
+                    u = existing_by_pin[pin]
+                    try:
+                        zk_conn.set_user(
+                            uid=int(u.uid),
+                            name=ascii_name,
+                            privilege=int(u.privilege or 0),
+                            password=str(u.password or ''),
+                            group_id=str(u.group_id or ''),
+                            user_id=pin,
+                            card=int(u.card or 0)
+                        )
+                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': int(u.uid), 'updated': True})
+                    except Exception as ex:
+                        failed.append({'emp_id': pin, 'error': str(ex)})
+                else:
+                    while next_uid in used_uids:
+                        next_uid += 1
+                    try:
+                        zk_conn.set_user(
+                            uid=next_uid,
+                            name=ascii_name,
+                            privilege=0,
+                            password='',
+                            group_id='',
+                            user_id=pin,
+                            card=0
+                        )
+                        used_uids.add(next_uid)
+                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': next_uid, 'updated': False})
+                        next_uid += 1
+                    except Exception as ex:
+                        failed.append({'emp_id': pin, 'error': str(ex)})
+        finally:
+            try:
+                zk_conn.disconnect()
+            except Exception:
+                pass
+
+    if all_missing:
+        if transferred:
+            msg = f'মোট {len(transferred)} জন নতুন কর্মীর ID সফলভাবে মেশিনে ({device_ip}) ট্রান্সফার হয়েছে! (আগে থেকেই ছিল: {len(already_existed)} জন)। এখন মেশিনে গিয়ে তাদের ফিঙ্গারপ্রিন্ট এনরোল করুন।'
+        else:
+            msg = f'সকল কর্মীর ID ({len(already_existed)} জন) আগে থেকেই মেশিনে ({device_ip}) রয়েছে — নতুন কোনো ID বাকি নেই।'
+    else:
+        if transferred:
+            t = transferred[0]
+            action_txt = 'আপডেট' if t['updated'] else 'ট্রান্সফার'
+            msg = f'কর্মী ID {t["emp_id"]} ({t["name"]}) সফলভাবে মেশিনে ({device_ip}) {action_txt} হয়েছে (Slot #{t["uid"]})! এখন মেশিনে গিয়ে ফিঙ্গারপ্রিন্ট এনরোল করুন।'
+        else:
+            err_txt = failed[0]['error'] if failed else 'অজানা ত্রুটি'
+            return jsonify({'success': False, 'message': f'ID ট্রান্সফার ব্যর্থ হয়েছে: {err_txt}', 'failed': failed}), 500
+
+    return jsonify({
+        'success': True,
+        'message': msg,
+        'transferred': transferred,
+        'already_existed_count': len(already_existed),
+        'failed': failed
+    })
+
+@app.route('/api/manual-attendance', methods=['GET', 'POST', 'DELETE'])
+def api_manual_attendance():
+    """Create, update, list, or delete manual In/Out entries and Friday Duty records."""
+    conn = get_db()
+    cur = conn.cursor()
+
+    if request.method == 'GET':
+        date_arg = request.args.get('date', '').strip()
+        emp_arg = request.args.get('emp_id', '').strip()
+        sql = "SELECT * FROM manual_attendance WHERE 1=1"
+        params = []
+        if date_arg:
+            sql += " AND att_date = ?"
+            params.append(date_arg)
+        if emp_arg:
+            sql += " AND emp_id = ?"
+            params.append(emp_arg)
+        sql += " ORDER BY att_date DESC, CAST(emp_id AS INTEGER) ASC"
+        rows = [dict(r) for r in cur.execute(sql, params).fetchall()]
+        conn.close()
+        return jsonify({'success': True, 'records': rows})
+
+    if request.method == 'DELETE':
+        data = request.json or {}
+        emp_id = str(data.get('emp_id') or request.args.get('emp_id', '')).strip()
+        att_date = str(data.get('att_date') or request.args.get('att_date', '')).strip()
+        if not emp_id or not att_date:
+            conn.close()
+            return jsonify({'success': False, 'message': 'emp_id এবং att_date প্রয়োজন।'}), 400
+        cur.execute("DELETE FROM manual_attendance WHERE emp_id = ? AND att_date = ?", (emp_id, att_date))
+        deleted = cur.rowcount
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'deleted': deleted, 'message': f'আইডি {emp_id} ({att_date}) এর ম্যানুয়াল এন্ট্রি মুছে ফেলা হয়েছে।'})
+
+    # POST: save single or bulk (section / emp_ids) manual attendance / Friday duty
+    data = request.json or {}
+    att_date = str(data.get('att_date', '')).strip()
+    shift_type = str(data.get('shift_type', 'Day')).strip()
+    if shift_type not in ('Day', 'Night'):
+        shift_type = 'Day'
+    in_time = str(data.get('in_time', '')).strip()
+    out_time = str(data.get('out_time', '')).strip()
+    note = str(data.get('note', '')).strip()
+
+    if not att_date:
+        conn.close()
+        return jsonify({'success': False, 'message': 'তারিখ নির্বাচন করুন।'}), 400
+    try:
+        dt_obj = datetime.strptime(att_date, '%Y-%m-%d').date()
+    except Exception:
+        conn.close()
+        return jsonify({'success': False, 'message': 'তারিখের ফরম্যাট সঠিক নয় (YYYY-MM-DD)।'}), 400
+
+    is_friday_duty = 1 if (data.get('is_friday_duty') or dt_obj.weekday() == 4) else 0
+    ot_raw = data.get('ot_hours_override', '')
+    ot_override = None
+    if ot_raw is not None and str(ot_raw).strip() != '':
+        try:
+            ot_override = float(ot_raw)
+        except Exception:
+            ot_override = None
+
+    target_ids = []
+    if data.get('emp_ids') and isinstance(data['emp_ids'], list):
+        target_ids = [str(x).strip() for x in data['emp_ids'] if str(x).strip()]
+    elif data.get('section') and str(data['section']).strip():
+        sec = str(data['section']).strip()
+        if sec.lower() == 'all':
+            target_ids = [str(r[0]).strip() for r in cur.execute("SELECT emp_id_en FROM employees").fetchall()]
+        else:
+            target_ids = [str(r[0]).strip() for r in cur.execute(
+                "SELECT emp_id_en FROM employees WHERE LOWER(TRIM(section_en)) = LOWER(TRIM(?)) OR LOWER(TRIM(section_bn)) = LOWER(TRIM(?))",
+                (sec, sec)
+            ).fetchall()]
+    elif data.get('emp_id'):
+        target_ids = [str(data['emp_id']).strip()]
+
+    if not target_ids:
+        conn.close()
+        return jsonify({'success': False, 'message': 'কমপক্ষে একজন কর্মী বা সেকশন নির্বাচন করুন।'}), 400
+
+    for eid in target_ids:
+        cur.execute('''
+            INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(emp_id, att_date) DO UPDATE SET
+                shift_type = excluded.shift_type,
+                in_time = excluded.in_time,
+                out_time = excluded.out_time,
+                is_friday_duty = excluded.is_friday_duty,
+                ot_hours_override = excluded.ot_hours_override,
+                note = excluded.note,
+                updated_at = CURRENT_TIMESTAMP
+        ''', (eid, att_date, shift_type, in_time, out_time, is_friday_duty, ot_override, note))
+
+    conn.commit()
+    conn.close()
+    duty_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)' if is_friday_duty else 'ম্যানুয়াল ইন/আউট'
+    return jsonify({
+        'success': True,
+        'count': len(target_ids),
+        'att_date': att_date,
+        'message': f'{att_date} তারিখে মোট {len(target_ids)} জন কর্মীর {duty_lbl} সফলভাবে সংরক্ষিত হয়েছে!'
+    })
+
 @app.route('/api/import-usb-punches', methods=['POST'])
 def api_import_usb_punches():
     """Import ZKTeco USB pendrive attlog.dat / .txt / .csv directly into biometric_punches."""
@@ -1997,10 +2249,10 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
         _cache[week_sat] = result
     return result
 
-def evaluate_worker_day(card, cur_date, all_punches, section='', designation='', is_ho=False, leave_dates=None, week_cache=None):
+def evaluate_worker_day(card, cur_date, all_punches, section='', designation='', is_ho=False, leave_dates=None, week_cache=None, manual_rec=None):
     """
     Unified daily shift & In/Out/OT evaluator shared by Daily Attendance, Monthly Attendance, and Payroll Sync.
-    Respects weekly Day/Night rotation for all sections except Cartoon & Head Office (Day-only).
+    Priority: manual_attendance override (including Friday Duty) -> weekly rotating Day/Night biometric punches -> HO/Leave/Absent.
     """
     if leave_dates is None:
         leave_dates = {}
@@ -2010,6 +2262,91 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
     is_today = (cur_date == now_dt.date())
     is_friday = (cur_date.weekday() == 4)
     next_date = cur_date + timedelta(days=1)
+
+    # 0. MANUAL ATTENDANCE / FRIDAY DUTY OVERRIDE (highest priority)
+    if manual_rec:
+        m_shift = 'Night' if str(manual_rec.get('shift_type', 'Day')).strip() == 'Night' else 'Day'
+        m_in_raw = str(manual_rec.get('in_time') or '').strip()
+        m_out_raw = str(manual_rec.get('out_time') or '').strip()
+        m_is_fri = bool(manual_rec.get('is_friday_duty')) or is_friday
+        m_note = str(manual_rec.get('note') or '').strip()
+        m_ot_ov = manual_rec.get('ot_hours_override')
+
+        in_dt = None
+        out_dt = None
+        for fmt in ('%H:%M', '%H:%M:%S'):
+            if m_in_raw and not in_dt:
+                try:
+                    in_dt = datetime.combine(cur_date, datetime.strptime(m_in_raw, fmt).time())
+                except Exception:
+                    pass
+            if m_out_raw and not out_dt:
+                try:
+                    t_o = datetime.strptime(m_out_raw, fmt).time()
+                    o_date = next_date if (m_shift == 'Night' and in_dt and t_o <= in_dt.time()) else cur_date
+                    out_dt = datetime.combine(o_date, t_o)
+                except Exception:
+                    pass
+
+        in_str = fmt_ampm(in_dt) if in_dt else '—'
+        out_str = fmt_ampm(out_dt) if out_dt else '—'
+        dur_str = 'ম্যানুয়াল এন্ট্রি'
+        ot = 0
+        if in_dt and out_dt and out_dt >= in_dt:
+            diff_sec = int((out_dt - in_dt).total_seconds())
+            dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600) // 60} মিনিট"
+            if m_ot_ov is not None:
+                ot = round(float(m_ot_ov), 1)
+            elif not no_ot:
+                if m_shift == 'Night':
+                    shift_end = datetime.combine(next_date, datetime_time(5, 0))
+                else:
+                    shift_end = datetime.combine(cur_date, datetime_time(17, 0))
+                if out_dt > shift_end:
+                    extra = int((out_dt - shift_end).total_seconds() // 60)
+                    ot = calc_ot_hours(extra)
+        elif m_ot_ov is not None:
+            ot = round(float(m_ot_ov), 1)
+
+        is_late = False
+        if not m_is_fri and in_dt:
+            if m_shift == 'Night':
+                is_late = in_dt.time() > datetime_time(20, 15)
+            else:
+                is_late = in_dt.time() > datetime_time(8, 15)
+
+        if m_is_fri:
+            status_bn = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
+            shift_badge = '📅 শুক্রবার ডিউটি'
+            shift_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
+        else:
+            status_bn = 'বিলম্ব (ম্যানুয়াল)' if is_late else 'উপস্থিত (ম্যানুয়াল)'
+            shift_badge = '🌙 নাইট শিফট' if m_shift == 'Night' else '☀️ ডে শিফট'
+            shift_lbl = 'নাইট শিফট (০৮:০০ PM - ০৫:০০ AM)' if m_shift == 'Night' else 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)'
+
+        if m_note:
+            dur_str = f"{dur_str} ({m_note})"
+
+        return {
+            'shift': shift_lbl,
+            'shift_type': m_shift,
+            'shift_badge': shift_badge,
+            'in_time': in_str,
+            'out_time': out_str,
+            'duration': dur_str,
+            'ot_hours': ot,
+            'punch_count': (1 if in_dt else 0) + (1 if out_dt else 0),
+            'status': 'Late' if is_late else 'Present',
+            'status_bn': status_bn,
+            'weekly_shift': m_shift,
+            'day_punches': (1 if in_dt else 0) + (1 if out_dt else 0),
+            'is_manual': True,
+            'is_friday_duty': m_is_fri,
+            'manual_in_raw': m_in_raw,
+            'manual_out_raw': m_out_raw,
+            'manual_ot_override': m_ot_ov,
+            'manual_note': m_note
+        }
 
     t_pts = [p for p in all_punches if p.date() == cur_date]
     next_pts = [p for p in all_punches if p.date() == next_date]
@@ -2254,15 +2591,18 @@ def get_daily_attendance():
     device_ip, device_port = get_zk_device_config()
     total_saved_punches, latest_saved_punch, total_saved_days = get_biometric_db_stats()
 
-    # 2. Get dates from permanent biometric_punches in personal_files.db
+    # 2. Get dates from permanent biometric_punches + manual_attendance in personal_files.db
     bio_dates = []
     try:
         b_conn = get_db()
         bc = b_conn.cursor()
         bc.execute("""
-            SELECT DISTINCT punch_date
-            FROM biometric_punches
-            ORDER BY punch_date DESC
+            SELECT DISTINCT dt FROM (
+                SELECT punch_date AS dt FROM biometric_punches
+                UNION
+                SELECT att_date AS dt FROM manual_attendance
+            )
+            ORDER BY dt DESC
             LIMIT 180
         """)
         bio_dates = [r[0] for r in bc.fetchall() if r[0]]
@@ -2404,6 +2744,17 @@ def get_daily_attendance():
     total_ot_hours = 0
     total_punches_day = 0
 
+    # 4b. Fetch manual attendance / Friday duty overrides for date_str
+    manual_by_emp = {}
+    try:
+        m_conn = get_db()
+        mc = m_conn.cursor()
+        for mr in mc.execute("SELECT * FROM manual_attendance WHERE att_date = ?", (date_str,)).fetchall():
+            manual_by_emp[str(mr['emp_id']).strip()] = dict(mr)
+        m_conn.close()
+    except Exception as e:
+        print("Error reading manual_attendance:", e)
+
     for row in db_emps:
         card = str(row[0]).strip()
         name = row[1] or row[2] or f"Employee {card}"
@@ -2419,7 +2770,8 @@ def get_daily_attendance():
             section=sec,
             designation=desig,
             is_ho=is_ho,
-            leave_dates=emp_leave_map.get(card, {})
+            leave_dates=emp_leave_map.get(card, {}),
+            manual_rec=manual_by_emp.get(card)
         )
 
         total_punches_day += res['day_punches']
@@ -2453,7 +2805,13 @@ def get_daily_attendance():
             'ot_hours': res['ot_hours'],
             'punch_count': res['punch_count'],
             'status': res['status'],
-            'status_bn': res['status_bn']
+            'status_bn': res['status_bn'],
+            'is_manual': bool(res.get('is_manual', False)),
+            'is_friday_duty': bool(res.get('is_friday_duty', False)),
+            'manual_in_raw': res.get('manual_in_raw', ''),
+            'manual_out_raw': res.get('manual_out_raw', ''),
+            'manual_ot_override': res.get('manual_ot_override'),
+            'manual_note': res.get('manual_note', '')
         })
 
     return jsonify({
@@ -2586,9 +2944,30 @@ def get_month_punches_all(year, month):
         
     return card_punches, num_days
 
-def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_dates=None, section='', designation=''):
+def get_month_manual_attendance_map(year, month):
+    """Returns dict of emp_id -> { 'YYYY-MM-DD': manual_row_dict } for the given month."""
+    _, num_days = calendar.monthrange(year, month)
+    start_d = f"{year:04d}-{month:02d}-01"
+    end_d = f"{year:04d}-{month:02d}-{num_days:02d}"
+    result = {}
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        for r in cur.execute("SELECT * FROM manual_attendance WHERE att_date >= ? AND att_date <= ?", (start_d, end_d)).fetchall():
+            eid = str(r['emp_id']).strip()
+            if eid not in result:
+                result[eid] = {}
+            result[eid][r['att_date']] = dict(r)
+        conn.close()
+    except Exception as e:
+        print("Error fetching monthly manual_attendance:", e)
+    return result
+
+def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_dates=None, section='', designation='', manual_map=None):
     if leave_dates is None:
         leave_dates = {}
+    if manual_map is None:
+        manual_map = {}
     _, num_days = calendar.monthrange(year, month)
     weekday_bn = ['সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার', 'রবিবার']
     week_cache = {}
@@ -2607,6 +2986,7 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
         cur_date = datetime(year, month, day).date()
         is_friday = (cur_date.weekday() == 4)
         w_day_name = weekday_bn[cur_date.weekday()]
+        cur_d_str = cur_date.strftime('%Y-%m-%d')
 
         res = evaluate_worker_day(
             card=card_no,
@@ -2616,7 +2996,8 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
             designation=designation,
             is_ho=is_ho,
             leave_dates=leave_dates,
-            week_cache=week_cache
+            week_cache=week_cache,
+            manual_rec=manual_map.get(cur_d_str)
         )
 
         st = res['status']
@@ -2713,6 +3094,7 @@ def get_monthly_attendance():
         avail_months.append('October 2026')
         
     card_punches, num_days = get_month_punches_all(year, month)
+    month_manual_map = get_month_manual_attendance_map(year, month)
     ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
     
     conn = get_db()
@@ -2739,7 +3121,7 @@ def get_monthly_attendance():
         is_ho = card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower()
         w_pts = card_punches.get(card, [])
         ld = get_employee_leave_dates(row[9], row[10], row[11], row[12], row[13])
-        stats = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig)
+        stats = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig, manual_map=month_manual_map.get(card, {}))
         
         return jsonify({
             'success': True,
@@ -2785,7 +3167,7 @@ def get_monthly_attendance():
         is_ho = card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower()
         w_pts = card_punches.get(card, [])
         ld = get_employee_leave_dates(row[8], row[9], row[10], row[11], row[12])
-        st = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig)
+        st = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig, manual_map=month_manual_map.get(card, {}))
         
         tot_p_days += st['present_days']
         tot_a_days += st['absent_days']
@@ -2836,6 +3218,7 @@ def sync_payroll_from_attendance():
     
     year, month, month_str, ym_str = parse_month_param(month_arg)
     card_punches, num_days = get_month_punches_all(year, month)
+    month_manual_map = get_month_manual_attendance_map(year, month)
     ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
     
     conn = get_db()
@@ -2873,7 +3256,7 @@ def sync_payroll_from_attendance():
         is_ho = card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower()
         w_pts = card_punches.get(card, [])
         ld = get_employee_leave_dates(row[8], row[9], row[10], row[11], row[12])
-        st = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig)
+        st = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig, manual_map=month_manual_map.get(card, {}))
         
         # Calculate salary under Bangladesh Labour Act 2006 & Gazette 2023
         medical = 750.0
