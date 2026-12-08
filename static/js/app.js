@@ -3164,6 +3164,12 @@ function renderDailyAttendanceTable(records) {
             statusBadge = `<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">✅ ${r.status_bn || 'উপস্থিত'}</span>`;
         } else if (r.status === 'Late') {
             statusBadge = `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">⏰ ${r.status_bn || 'বিলম্ব'}</span>`;
+        } else if (r.status === 'NightPending') {
+            statusBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🌙 ${r.status_bn || 'নাইট শিফট (অপেক্ষমাণ)'}</span>`;
+        } else if (r.status === 'Weekend') {
+            statusBadge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🏖️ ${r.status_bn || 'সাপ্তাহিক ছুটি'}</span>`;
+        } else if (r.status === 'Leave') {
+            statusBadge = `<span style="background:#f0fdf4; color:#0f766e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">📝 ${r.status_bn || 'ছুটি'}</span>`;
         } else {
             statusBadge = `<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">❌ ${r.status_bn || 'অনুপস্থিত'}</span>`;
         }
