@@ -1860,6 +1860,21 @@ def check_zk_device():
         )
     })
 
+def fmt_ampm(dt_obj):
+    """Format a datetime/time object as 12-hour AM/PM string (e.g. '07:57 AM', '05:01 PM')."""
+    if not dt_obj:
+        return '—'
+    return dt_obj.strftime('%I:%M %p')
+
+def fmt_dt_ampm(ts_str):
+    """Format 'YYYY-MM-DD HH:MM:SS' as 'YYYY-MM-DD hh:mm AM/PM'."""
+    if not ts_str:
+        return None
+    try:
+        return datetime.strptime(str(ts_str).strip()[:19], '%Y-%m-%d %H:%M:%S').strftime('%Y-%m-%d %I:%M %p')
+    except Exception:
+        return str(ts_str)
+
 def calc_ot_hours(extra_minutes):
     """
     Factory OT Rule:
@@ -2059,25 +2074,31 @@ def get_daily_attendance():
 
         total_punches_day += len(t_pts)
 
-        # Shift detection:
-        # Day Shift: In punch between 05:00 and 15:00 on t_date
+        # Shift detection & smart In/Out separation (ignores <30 min gate double-punches)
+        MIN_OUT_GAP_SEC = 1800  # 30 minutes minimum gap between In and Out punch
+        is_today = (t_date == datetime.now().date())
+
+        # Day Shift: In punch between 05:00 AM and 03:00 PM on t_date
         day_in = [p for p in t_pts if datetime_time(5, 0) <= p.time() <= datetime_time(15, 0)]
 
-        # Night Shift: In punch between 17:30 and 23:59 on t_date
+        # Night Shift: In punch between 05:30 PM and 11:59 PM on t_date
         night_in = [p for p in t_pts if datetime_time(17, 30) <= p.time() <= datetime_time(23, 59)]
 
+        # Afternoon Out-Only punch (03:01 PM - 05:29 PM) when worker missed morning In punch
+        afternoon_out_only = [p for p in t_pts if datetime_time(15, 0) < p.time() < datetime_time(17, 30)]
+
         if day_in:
-            # ☀️ DAY SHIFT (08:00 - 17:00)
-            shift_name = 'ডে শিফট (০৮:০০ - ১৭:০০)'
+            # ☀️ DAY SHIFT (08:00 AM - 05:00 PM)
+            shift_name = 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)'
             shift_type = 'Day'
             shift_badge = '☀️ ডে শিফট'
             day_shift_cnt += 1
             present_cnt += 1
 
             in_dt = day_in[0]
-            in_t_str = in_dt.strftime('%H:%M:%S')
+            in_t_str = fmt_ampm(in_dt)
 
-            # Late check: Day shift starts at 08:00, grace until 08:15
+            # Late check: Day shift starts at 08:00 AM, grace until 08:15 AM
             is_late = in_dt.time() > datetime_time(8, 15)
             if is_late:
                 status = 'Late'
@@ -2087,11 +2108,11 @@ def get_daily_attendance():
                 status = 'Present'
                 status_bn = 'উপস্থিত (Present)'
 
-            # Out punch: latest punch on target date after in_dt
-            out_candidates = [p for p in t_pts if p > in_dt]
+            # Valid Out punch: latest punch on target date at least 30 mins after in_dt
+            out_candidates = [p for p in t_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
             if out_candidates:
                 out_dt = out_candidates[-1]
-                out_t_str = out_dt.strftime('%H:%M:%S')
+                out_t_str = fmt_ampm(out_dt)
                 p_cnt = len(t_pts)
 
                 # Duration
@@ -2100,7 +2121,7 @@ def get_daily_attendance():
                 mins = (diff_sec % 3600) // 60
                 duration_str = f"{hrs} ঘণ্টা {mins} মিনিট"
 
-                # OT calculation after 17:00 (5:00 PM)
+                # OT calculation after 05:00 PM (17:00)
                 if is_exempt_from_ot(sec, desig, card):
                     ot_hours = 0
                 else:
@@ -2111,9 +2132,9 @@ def get_daily_attendance():
                     else:
                         ot_hours = 0
             else:
-                out_t_str = in_t_str
-                p_cnt = 1
-                duration_str = "চলমান (১টি পাঞ্চ)"
+                out_t_str = '—'
+                p_cnt = len(t_pts)
+                duration_str = "চলমান (আউট পাঞ্চ বাকি)" if is_today else "আউট পাঞ্চ নেই"
                 ot_hours = 0
 
             total_ot_hours += ot_hours
@@ -2136,17 +2157,17 @@ def get_daily_attendance():
             })
 
         elif night_in:
-            # 🌙 NIGHT SHIFT (20:00 - 05:00)
-            shift_name = 'নাইট শিফট (২০:০০ - ০৫:০০)'
+            # 🌙 NIGHT SHIFT (08:00 PM - 05:00 AM)
+            shift_name = 'নাইট শিফট (০৮:০০ PM - ০৫:০০ AM)'
             shift_type = 'Night'
             shift_badge = '🌙 নাইট শিফট'
             night_shift_cnt += 1
             present_cnt += 1
 
             in_dt = night_in[0]
-            in_t_str = in_dt.strftime('%H:%M:%S')
+            in_t_str = fmt_ampm(in_dt)
 
-            # Late check: Night shift starts at 20:00, grace until 20:15
+            # Late check: Night shift starts at 08:00 PM, grace until 08:15 PM
             is_late = in_dt.time() > datetime_time(20, 15)
             if is_late:
                 status = 'Late'
@@ -2156,11 +2177,12 @@ def get_daily_attendance():
                 status = 'Present'
                 status_bn = 'উপস্থিত (Present)'
 
-            # Out punch: next morning up to 10:30 AM
+            # Out punch: next morning up to 10:30 AM (or same-night punch >= 30 mins after in_dt)
             next_morning_pts = [p for p in next_pts if p.time() <= datetime_time(10, 30)]
+            same_night_out = [p for p in t_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
             if next_morning_pts:
                 out_dt = next_morning_pts[-1]
-                out_t_str = out_dt.strftime('%H:%M:%S')
+                out_t_str = fmt_ampm(out_dt)
                 p_cnt = len(t_pts) + len(next_morning_pts)
 
                 diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
@@ -2178,10 +2200,17 @@ def get_daily_attendance():
                         ot_hours = calc_ot_hours(extra_mins)
                     else:
                         ot_hours = 0
-            else:
-                out_t_str = in_t_str
+            elif same_night_out:
+                out_dt = same_night_out[-1]
+                out_t_str = fmt_ampm(out_dt)
                 p_cnt = len(t_pts)
-                duration_str = "নাইট শিফট চলমান"
+                diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
+                duration_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600) // 60} মিনিট"
+                ot_hours = 0
+            else:
+                out_t_str = '—'
+                p_cnt = len(t_pts)
+                duration_str = "নাইট শিফট চলমান" if is_today else "আউট পাঞ্চ নেই"
                 ot_hours = 0
 
             total_ot_hours += ot_hours
@@ -2203,6 +2232,28 @@ def get_daily_attendance():
                 'status_bn': status_bn
             })
 
+        elif afternoon_out_only:
+            # Worker only has an afternoon Out punch (missed morning In punch)
+            day_shift_cnt += 1
+            present_cnt += 1
+            out_dt = afternoon_out_only[-1]
+            records.append({
+                'card_no': card,
+                'name': name,
+                'designation': desig,
+                'section': sec,
+                'shift': 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)',
+                'shift_type': 'Day',
+                'shift_badge': '☀️ ডে শিফট',
+                'in_time': '—',
+                'out_time': fmt_ampm(out_dt),
+                'duration': 'ইন পাঞ্চ নেই',
+                'ot_hours': 0,
+                'punch_count': len(t_pts),
+                'status': 'Present',
+                'status_bn': 'উপস্থিত (ইন মিসিং)'
+            })
+
         elif card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower():
             present_cnt += 1
             day_shift_cnt += 1
@@ -2211,11 +2262,11 @@ def get_daily_attendance():
                 'name': name,
                 'designation': desig,
                 'section': sec,
-                'shift': 'অফিস শিফট (০৮:০০ - ১৭:০০)',
+                'shift': 'অফিস শিফট (০৮:০০ AM - ০৫:০০ PM)',
                 'shift_type': 'Day',
                 'shift_badge': '🏢 অফিস',
-                'in_time': '08:00:00',
-                'out_time': '17:00:00',
+                'in_time': '08:00 AM',
+                'out_time': '05:00 PM',
                 'duration': '৯ ঘণ্টা (অফিস সময়)',
                 'ot_hours': 0,
                 'punch_count': 0,
@@ -2286,7 +2337,7 @@ def get_daily_attendance():
         'device_port': device_port,
         'total_saved_punches': total_saved_punches,
         'total_saved_days': total_saved_days,
-        'latest_punch': latest_saved_punch or device_att_cache.get('latest_punch'),
+        'latest_punch': fmt_dt_ampm(latest_saved_punch or device_att_cache.get('latest_punch')),
         'latest_available_date': latest_db_date,
         'available_dates': combined_dates,
         'summary': {
@@ -2433,39 +2484,47 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
         t_pts = [p for p in punches if p.date() == cur_date]
         next_pts = [p for p in punches if p.date() == next_date]
         
+        MIN_OUT_GAP_SEC = 1800  # 30 minutes minimum gap between In and Out punch
+        is_today = (cur_date == datetime.now().date())
+
         day_in = [p for p in t_pts if datetime_time(5, 0) <= p.time() <= datetime_time(15, 0)]
         night_in = [p for p in t_pts if datetime_time(17, 30) <= p.time() <= datetime_time(23, 59)]
+        afternoon_out_only = [p for p in t_pts if datetime_time(15, 0) < p.time() < datetime_time(17, 30)]
         
         if day_in:
             p_cnt += 1
             day_shift_cnt += 1
             in_dt = day_in[0]
-            out_cand = [p for p in t_pts if p > in_dt]
-            out_dt = out_cand[-1] if out_cand else in_dt
+            out_cand = [p for p in t_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
             is_late = in_dt.time() > datetime_time(8, 15)
             if is_late: late_cnt += 1
             
             ot = 0
-            if not no_ot:
-                shift_end = datetime.combine(cur_date, datetime_time(17, 0))
-                if out_dt > shift_end:
-                    extra = int((out_dt - shift_end).total_seconds() // 60)
-                    ot = calc_ot_hours(extra)
+            if out_cand:
+                out_dt = out_cand[-1]
+                out_str = fmt_ampm(out_dt)
+                if not no_ot:
+                    shift_end = datetime.combine(cur_date, datetime_time(17, 0))
+                    if out_dt > shift_end:
+                        extra = int((out_dt - shift_end).total_seconds() // 60)
+                        ot = calc_ot_hours(extra)
+                diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
+                dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600)//60} মিনিট"
+            else:
+                out_str = '—'
+                dur_str = "চলমান (আউট বাকি)" if is_today else "আউট পাঞ্চ নেই"
             total_ot += ot
-            
-            diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
-            dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600)//60} মিনিট" if out_cand else "চলমান"
             
             day_logs.append({
                 'day': day,
                 'date': cur_date.strftime('%Y-%m-%d'),
                 'weekday': w_day_name,
                 'is_friday': is_friday,
-                'shift': 'ডে শিফট (০৮:০০-১৭:০০)',
+                'shift': 'ডে শিফট (০৮:০০ AM-০৫:০০ PM)',
                 'shift_type': 'Day',
                 'shift_badge': '☀️ ডে শিফট',
-                'in_time': in_dt.strftime('%H:%M:%S'),
-                'out_time': out_dt.strftime('%H:%M:%S'),
+                'in_time': fmt_ampm(in_dt),
+                'out_time': out_str,
                 'duration': dur_str,
                 'ot_hours': ot,
                 'punch_count': len(t_pts),
@@ -2477,36 +2536,69 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
             night_shift_cnt += 1
             in_dt = night_in[0]
             next_morn = [p for p in next_pts if p.time() <= datetime_time(10, 30)]
-            out_dt = next_morn[-1] if next_morn else in_dt
+            same_night_out = [p for p in t_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
             is_late = in_dt.time() > datetime_time(20, 15)
             if is_late: late_cnt += 1
             
             ot = 0
-            if not no_ot:
-                shift_end = datetime.combine(next_date, datetime_time(5, 0))
-                if out_dt > shift_end:
-                    extra = int((out_dt - shift_end).total_seconds() // 60)
-                    ot = calc_ot_hours(extra)
+            if next_morn:
+                out_dt = next_morn[-1]
+                out_str = fmt_ampm(out_dt)
+                if not no_ot:
+                    shift_end = datetime.combine(next_date, datetime_time(5, 0))
+                    if out_dt > shift_end:
+                        extra = int((out_dt - shift_end).total_seconds() // 60)
+                        ot = calc_ot_hours(extra)
+                diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
+                dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600)//60} মিনিট"
+                p_total = len(t_pts) + len(next_morn)
+            elif same_night_out:
+                out_dt = same_night_out[-1]
+                out_str = fmt_ampm(out_dt)
+                diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
+                dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600)//60} মিনিট"
+                p_total = len(t_pts)
+            else:
+                out_str = '—'
+                dur_str = "চলমান (আউট বাকি)" if is_today else "আউট পাঞ্চ নেই"
+                p_total = len(t_pts)
             total_ot += ot
-            
-            diff_sec = max(0, int((out_dt - in_dt).total_seconds()))
-            dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600)//60} মিনিট" if next_morn else "চলমান"
             
             day_logs.append({
                 'day': day,
                 'date': cur_date.strftime('%Y-%m-%d'),
                 'weekday': w_day_name,
                 'is_friday': is_friday,
-                'shift': 'নাইট শিফট (২০:০০-০৫:০০)',
+                'shift': 'নাইট শিফট (০৮:০০ PM-০৫:০০ AM)',
                 'shift_type': 'Night',
                 'shift_badge': '🌙 নাইট শিফট',
-                'in_time': in_dt.strftime('%H:%M:%S'),
-                'out_time': out_dt.strftime('%H:%M:%S'),
+                'in_time': fmt_ampm(in_dt),
+                'out_time': out_str,
                 'duration': dur_str,
                 'ot_hours': ot,
-                'punch_count': len(t_pts) + len(next_morn),
+                'punch_count': p_total,
                 'status': 'Late' if is_late else 'Present',
                 'status_bn': 'বিলম্ব' if is_late else 'উপস্থিত'
+            })
+        elif afternoon_out_only:
+            p_cnt += 1
+            day_shift_cnt += 1
+            out_dt = afternoon_out_only[-1]
+            day_logs.append({
+                'day': day,
+                'date': cur_date.strftime('%Y-%m-%d'),
+                'weekday': w_day_name,
+                'is_friday': is_friday,
+                'shift': 'ডে শিফট (০৮:০০ AM-০৫:০০ PM)',
+                'shift_type': 'Day',
+                'shift_badge': '☀️ ডে শিফট',
+                'in_time': '—',
+                'out_time': fmt_ampm(out_dt),
+                'duration': 'ইন পাঞ্চ নেই',
+                'ot_hours': 0,
+                'punch_count': len(t_pts),
+                'status': 'Present',
+                'status_bn': 'উপস্থিত (ইন মিসিং)'
             })
         elif is_ho:
             if is_friday:
@@ -2523,8 +2615,8 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
                 day_shift_cnt += 1
                 day_logs.append({
                     'day': day, 'date': cur_date.strftime('%Y-%m-%d'), 'weekday': w_day_name,
-                    'is_friday': False, 'shift': 'অফিস (০৮:০০-১৭:০০)', 'shift_type': 'Day',
-                    'shift_badge': '🏢 অফিস', 'in_time': '08:00:00', 'out_time': '17:00:00',
+                    'is_friday': False, 'shift': 'অফিস (০৮:০০ AM-০৫:০০ PM)', 'shift_type': 'Day',
+                    'shift_badge': '🏢 অফিস', 'in_time': '08:00 AM', 'out_time': '05:00 PM',
                     'duration': '৯ ঘণ্টা', 'ot_hours': 0, 'punch_count': 0,
                     'status': 'Present', 'status_bn': 'উপস্থিত'
                 })

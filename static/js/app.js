@@ -3192,8 +3192,8 @@ function renderDailyAttendanceTable(records) {
                 <td style="border:1px solid #cbd5e1; padding:5px 6px;">${r.designation}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px; font-size:11px;">${r.section}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px;">${shiftBadge}</td>
-                <td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:600; color:#047857;">${r.in_time}</td>
-                <td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:600; color:#1d4ed8;">${r.out_time}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:600; color:${r.in_time && r.in_time !== '-' && r.in_time !== '—' ? '#047857' : '#94a3b8'}; white-space:nowrap;">${r.in_time}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:600; color:${r.out_time && r.out_time !== '-' && r.out_time !== '—' ? '#1d4ed8' : '#94a3b8'}; white-space:nowrap;">${r.out_time}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px; font-size:11px;">${r.duration}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px;">${otDisplay}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 4px; font-weight:bold;">${r.punch_count}</td>
@@ -3661,8 +3661,8 @@ function renderIndividualAttendanceModal(data) {
                 <td style="border:1px solid #cbd5e1; padding:4px 3px; font-weight:600;">${d.date}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px; font-size:11px; ${isFri ? 'color:#b45309; font-weight:bold;' : ''}">${d.weekday}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px;">${shiftBadge}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:#047857;">${d.in_time}</td>
-                <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:#1d4ed8;">${d.out_time}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:${d.in_time && d.in_time !== '-' && d.in_time !== '—' ? '#047857' : '#94a3b8'}; white-space:nowrap;">${d.in_time}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px 4px; font-weight:600; color:${d.out_time && d.out_time !== '-' && d.out_time !== '—' ? '#1d4ed8' : '#94a3b8'}; white-space:nowrap;">${d.out_time}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px; font-size:11px;">${d.duration}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px;">${otDisplay}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px 4px;">${statusBadge}</td>
