@@ -168,7 +168,7 @@ function switchTab(index) {
     const btnSalary = document.getElementById('btnTopSalary');
     const btnDaily = document.getElementById('btnTopDaily');
     if (btnPersonal && btnSalary && btnDaily) {
-        btnPersonal.classList.toggle('active', index < 14 || index === 16);
+        btnPersonal.classList.toggle('active', index < 14 || index === 16 || index === 17);
         btnSalary.classList.toggle('active', index === 14);
         btnDaily.classList.toggle('active', index === 15);
     }
@@ -1264,6 +1264,113 @@ function updateAllDocumentsFromForm() {
     }
 
     updateConfirmationLetter();
+    updateLeaveApplicationForm();
+}
+
+// ---------------------------------------------------------------------
+// FORM 16: LEAVE APPLICATION & TEAR-OFF LEAVE PASS (ছুটির আবেদন পত্র)
+// ---------------------------------------------------------------------
+let _lastLeaveAppEmpId = null;
+
+function _isoToBnDateSlash(isoStr) {
+    if (!isoStr) return '';
+    const m = String(isoStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return toBnNum(isoStr);
+    return `${toBnNum(m[3])}/${toBnNum(m[2])}/${toBnNum(m[1])}`;
+}
+
+function updateLeaveApplicationForm() {
+    const idEn = (document.getElementById('emp_id_en')?.value || '').trim();
+    const appDateIn = document.getElementById('laAppDateInput');
+    const addrIn = document.getElementById('laAddressInput');
+    const reasonIn = document.getElementById('laReasonInput');
+    const typeSel = document.getElementById('laTypeSelect');
+    const fromIn = document.getElementById('laFromDateInput');
+    const toIn = document.getElementById('laToDateInput');
+    const daysIn = document.getElementById('laDaysInput');
+    const rejectIn = document.getElementById('laRejectReasonInput');
+
+    // Reset auto-filled employee-specific inputs when switching to a different employee
+    if (_lastLeaveAppEmpId !== idEn) {
+        _lastLeaveAppEmpId = idEn;
+        if (appDateIn) appDateIn.value = getTodayBn().replace(/\./g, '/');
+
+        const vill = (document.getElementById('perm_village_bn')?.value || document.getElementById('pres_village_bn')?.value || '').trim();
+        const thana = (document.getElementById('perm_thana_bn')?.value || document.getElementById('pres_thana_bn')?.value || '').trim();
+        const dist = (document.getElementById('perm_dist_bn')?.value || document.getElementById('pres_dist_bn')?.value || '').trim();
+        const addrParts = [vill, thana, dist].filter(Boolean);
+        if (addrIn) addrIn.value = addrParts.join(', ');
+
+        if (reasonIn) reasonIn.value = (document.getElementById('leave_reason')?.value || '').trim();
+        if (typeSel) typeSel.value = '';
+        if (fromIn) fromIn.value = '';
+        if (toIn) toIn.value = '';
+        if (daysIn) daysIn.value = '';
+        if (rejectIn) rejectIn.value = '';
+    }
+
+    syncLeaveAppPreview();
+}
+
+function onLeaveAppDateRangeChange() {
+    const fromVal = document.getElementById('laFromDateInput')?.value || '';
+    const toVal = document.getElementById('laToDateInput')?.value || '';
+    const daysIn = document.getElementById('laDaysInput');
+    if (fromVal && toVal && daysIn) {
+        const d1 = new Date(fromVal + 'T00:00:00');
+        const d2 = new Date(toVal + 'T00:00:00');
+        if (!isNaN(d1.getTime()) && !isNaN(d2.getTime()) && d2 >= d1) {
+            const diffDays = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
+            daysIn.value = toBnNum(diffDays);
+        }
+    } else if (fromVal && !toVal && daysIn && !daysIn.value) {
+        daysIn.value = '১';
+    }
+    syncLeaveAppPreview();
+}
+
+function clearLeaveAppCustomFields() {
+    ['laAppDateInput', 'laFromDateInput', 'laToDateInput', 'laDaysInput', 'laReasonInput', 'laAddressInput', 'laRejectReasonInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    const typeSel = document.getElementById('laTypeSelect');
+    if (typeSel) typeSel.value = '';
+    syncLeaveAppPreview();
+}
+
+function syncLeaveAppPreview() {
+    const appDate = (document.getElementById('laAppDateInput')?.value || '').trim();
+    const selType = (document.getElementById('laTypeSelect')?.value || '').trim();
+    const fromIso = (document.getElementById('laFromDateInput')?.value || '').trim();
+    const toIso = (document.getElementById('laToDateInput')?.value || '').trim();
+    const daysVal = (document.getElementById('laDaysInput')?.value || '').trim();
+    const reasonVal = (document.getElementById('laReasonInput')?.value || '').trim();
+    const addrVal = (document.getElementById('laAddressInput')?.value || '').trim();
+    const rejectVal = (document.getElementById('laRejectReasonInput')?.value || '').trim();
+
+    const fromBn = _isoToBnDateSlash(fromIso);
+    const toBn = _isoToBnDateSlash(toIso || fromIso);
+
+    const setTxt = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    };
+
+    setTxt('laDateText', appDate);
+    setTxt('laFromText', fromBn);
+    setTxt('laToText', toBn);
+    setTxt('laReasonText', reasonVal);
+    setTxt('laAddressText', addrVal);
+    setTxt('laPassFromText', fromBn);
+    setTxt('laPassToText', toBn);
+    setTxt('laPassDaysText', daysVal ? toBnNum(daysVal) : '');
+    setTxt('laRejectText', rejectVal);
+
+    document.querySelectorAll('#doc-leave-application .la-type-chip').forEach(chip => {
+        const t = chip.getAttribute('data-la-type');
+        chip.classList.toggle('selected', Boolean(selType && t === selType));
+    });
 }
 
 // ---------------------------------------------------------------------
