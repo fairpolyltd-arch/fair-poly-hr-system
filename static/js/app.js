@@ -3023,6 +3023,25 @@ async function loadDailyAttendance(targetDate) {
                 latestBadge.innerHTML = `<span>🕒</span><span>সর্বশেষ প্রাপ্ত পাঞ্চ: ${data.latest_punch || 'এখনো সিঙ্ক হয়নি'}</span>`;
             }
 
+            const autoBadge = document.getElementById('autoSyncBadge');
+            if (autoBadge) {
+                const chkInfo = data.last_success_time
+                    ? `অটো-সিঙ্ক চালু | সর্বশেষ সিঙ্ক: ${data.last_success_time}`
+                    : (data.last_auto_check ? `অটো-সিঙ্ক চালু | চেক: ${data.last_auto_check}` : 'অটো-সিঙ্ক চালু (মেশিন অনলাইন হলেই অটো সেভ)');
+                autoBadge.innerHTML = `<span>🤖</span><span>${chkInfo}</span>`;
+            }
+
+            const qBadge = document.getElementById('pendingQueueBadge');
+            if (qBadge) {
+                const pendingIds = data.pending_transfer_ids || [];
+                if (pendingIds.length > 0) {
+                    qBadge.style.display = 'inline-flex';
+                    qBadge.innerHTML = `<span>⏳</span><span>মেশিনে পাঠানোর কিউ (${pendingIds.length}): ${pendingIds.join(', ')}</span>`;
+                } else {
+                    qBadge.style.display = 'none';
+                }
+            }
+
             // If 0 punches on this date, show helper notification banner
             const noticeBox = document.getElementById('zkSyncNotice');
             if (noticeBox) {
@@ -3121,13 +3140,24 @@ async function uploadUsbPunchFile(inputEl) {
     }
 }
 
+let _isSyncingZK = false;
+
 async function syncZKLivePunches() {
+    if (_isSyncingZK) return;
+    _isSyncingZK = true;
+    const btn = document.getElementById('btnSyncZKLive');
+    const origTxt = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.style.opacity = '0.7';
+        btn.innerHTML = '⏳ সিঙ্ক হচ্ছে...';
+    }
     const ipEl = document.getElementById('zkDeviceIpInput');
     const portEl = document.getElementById('zkDevicePortInput');
     const devLabel = `${ipEl ? ipEl.value.trim() : '192.168.0.199'}:${portEl ? portEl.value.trim() : '4370'}`;
     const noticeBox = document.getElementById('zkSyncNotice');
     if (noticeBox) {
-        noticeBox.innerHTML = `<div>⏳ <strong>ZKTeco মেশিন (${devLabel}) থেকে সরাসরি লাইভ পাঞ্চ ডাউনলোড ও স্থায়ী ডাটাবেজে সেভ করা হচ্ছে... অনুগ্রহ করে ২-৫ সেকেন্ড অপেক্ষা করুন।</strong></div>`;
+        noticeBox.innerHTML = `<div>⏳ <strong>ZKTeco মেশিন (${devLabel}) চেক ও লাইভ পাঞ্চ ডাউনলোড করা হচ্ছে...</strong></div>`;
     }
     try {
         const res = await fetch('/api/sync-zk-device', { method: 'POST' });
@@ -3135,13 +3165,53 @@ async function syncZKLivePunches() {
         if (data.success) {
             alert(`✅ ${data.message}`);
         } else {
-            alert(`⚠️ ${data.message}`);
+            alert(`⚠️ ${data.message}\n\n💡 পরামর্শ: মেশিন অনলাইন হওয়ামাত্রই ব্যাকগ্রাউন্ড অটো-সিঙ্ক নিজ থেকেই সব পাঞ্চ সেভ করে নেবে। আর IP বদলে থাকলে "🔍 অটো-খুঁজুন" বাটনে ক্লিক করুন।`);
         }
         await loadDailyAttendance();
     } catch (e) {
         console.error('Sync error:', e);
-        alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি। আইপি বা নেটওয়ার্ক কেবল চেক করুন।');
+        alert('❌ লোকাল সার্ভারের সাথে যোগাযোগ করা যায়নি।');
         await loadDailyAttendance();
+    } finally {
+        _isSyncingZK = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.innerHTML = origTxt;
+        }
+    }
+}
+
+async function discoverZKDevice() {
+    const btn = document.getElementById('btnDiscoverZK');
+    const origTxt = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '⏳ খুঁজছে...';
+    }
+    const noticeBox = document.getElementById('zkSyncNotice');
+    if (noticeBox) {
+        noticeBox.innerHTML = `<div>🔍 <strong>পুরো LAN নেটওয়ার্কে (192.168.0.1–254, পোর্ট 4370) ZKTeco মেশিন খোঁজা হচ্ছে... ২-৩ সেকেন্ড অপেক্ষা করুন।</strong></div>`;
+    }
+    try {
+        const res = await fetch('/api/zk-discover', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+            const ipEl = document.getElementById('zkDeviceIpInput');
+            if (ipEl && data.selected_ip) ipEl.value = data.selected_ip;
+            alert(`✅ ${data.message}`);
+        } else {
+            alert(`⚠️ ${data.message}`);
+        }
+        await loadDailyAttendance();
+    } catch (e) {
+        alert('❌ নেটওয়ার্ক স্ক্যান করতে সমস্যা হয়েছে।');
+        await loadDailyAttendance();
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origTxt;
+        }
     }
 }
 

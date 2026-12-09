@@ -301,6 +301,13 @@ def init_db():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_manual_att_date ON manual_attendance(att_date)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_manual_att_emp_date ON manual_attendance(emp_id, att_date)')
 
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS pending_zk_transfers (
+        emp_id TEXT PRIMARY KEY,
+        queued_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+
     # Migration for ZKTeco device IP/Port in factory_settings
     cursor.execute("PRAGMA table_info(factory_settings)")
     fs_cols = [row[1] for row in cursor.fetchall()]
@@ -1476,10 +1483,14 @@ ZK_DB_PATH = r"C:\Program Files (x86)\ZKTime.Net\ZKTimeNet.db"
 ZK_DEVICE_IP = "192.168.0.199"
 ZK_DEVICE_PORT = 4370
 
-# In-memory cache & lock for live device attendance
+# In-memory cache & lock for live device attendance + background auto-sync
 zk_sync_lock = threading.Lock()
 device_att_cache = {
     'last_sync': 0,
+    'last_success_time': None,
+    'last_auto_check': None,
+    'auto_sync_enabled': True,
+    'auto_sync_interval_sec': 120,  # checks every 2 mins; full sync every 5 mins when online
     'punches_by_date': {},  # date_str -> {pin: [punch_time_str]}
     'all_dates': [],
     'latest_punch': None,
@@ -1488,8 +1499,72 @@ device_att_cache = {
     'device_users': 0,
     'last_new_saved': 0,
     'is_online': False,
+    'lan_ping_ok': False,
     'last_error': ''
 }
+
+def _tcp_port_probe(ip, port, timeout=1.5):
+    """Fast 1.5s TCP port check so offline devices fail immediately instead of blocking 50s."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        return s.connect_ex((ip, int(port))) == 0
+    except Exception:
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+def _icmp_ping_probe(ip):
+    """Fast 1-packet ICMP ping check (handles Windows exit=0 on 'Destination host unreachable')."""
+    import subprocess
+    try:
+        flag = '-n' if os.name == 'nt' else '-c'
+        w_flag = ['-w', '1000'] if os.name == 'nt' else ['-W', '1']
+        kwargs = {'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL, 'timeout': 2.5, 'text': True}
+        if os.name == 'nt':
+            kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+        res = subprocess.run(['ping', flag, '1'] + w_flag + [ip], **kwargs)
+        out = res.stdout or ''
+        if os.name == 'nt':
+            return (f'Reply from {ip}:' in out) and ('TTL=' in out.upper())
+        return res.returncode == 0
+    except Exception:
+        return False
+
+def _get_pending_transfer_ids():
+    try:
+        conn = get_db()
+        rows = [str(r[0]).strip() for r in conn.execute("SELECT emp_id FROM pending_zk_transfers ORDER BY queued_at ASC").fetchall()]
+        conn.close()
+        return rows
+    except Exception:
+        return []
+
+def _queue_pending_transfers(emp_ids):
+    if not emp_ids:
+        return
+    try:
+        conn = get_db()
+        conn.executemany("INSERT OR IGNORE INTO pending_zk_transfers (emp_id) VALUES (?)", [(str(e).strip(),) for e in emp_ids if str(e).strip()])
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+def _clear_pending_transfers(emp_ids):
+    if not emp_ids:
+        return
+    try:
+        conn = get_db()
+        conn.executemany("DELETE FROM pending_zk_transfers WHERE emp_id = ?", [(str(e).strip(),) for e in emp_ids if str(e).strip()])
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
 
 class _SafeUDPSock:
     """Prevents Windows WinError 10040 when ZKTeco UDP packets exceed 1032 bytes."""
@@ -1506,6 +1581,45 @@ def _open_zk_connection(device_ip, device_port, timeout=8, force_udp=False):
     if force_udp and hasattr(zk, '_ZK__sock'):
         zk._ZK__sock = _SafeUDPSock(zk._ZK__sock)
     return zk.connect()
+
+def _connect_zk_fast(device_ip, device_port, transfer_timeout=20):
+    """
+    Fast-fail connection helper (<3.5s when offline instead of 50-80s!):
+    1. Probes TCP port 4370 for 1.5s. If open -> connects via TCP immediately.
+    2. If TCP closed/timed out -> tries a quick 2s UDP connect.
+    3. If both fail -> checks ICMP ping to give an exact diagnosis (LAN cable vs port 4370).
+    Returns: (conn, None) or (None, diagnostic_error_str)
+    """
+    tcp_open = _tcp_port_probe(device_ip, device_port, timeout=1.5)
+    if tcp_open:
+        try:
+            conn = _open_zk_connection(device_ip, device_port, timeout=transfer_timeout, force_udp=False)
+            device_att_cache['lan_ping_ok'] = True
+            return conn, None
+        except Exception as ex:
+            tcp_err = str(ex)
+    else:
+        tcp_err = 'TCP 4370 unreachable'
+
+    # Quick 2s UDP fallback (never blocks 25s!)
+    try:
+        conn = _open_zk_connection(device_ip, device_port, timeout=2.5, force_udp=True)
+        # Increase timeout after handshake succeeds so large attendance transfer never times out
+        try:
+            conn._ZK__sock.settimeout(transfer_timeout)
+        except Exception:
+            pass
+        device_att_cache['lan_ping_ok'] = True
+        return conn, None
+    except Exception:
+        pass
+
+    # Both failed: diagnose whether device responds to ICMP ping at all
+    icmp_ok = _icmp_ping_probe(device_ip)
+    device_att_cache['lan_ping_ok'] = icmp_ok
+    if icmp_ok:
+        return None, f'Ping পাওয়া যাচ্ছে কিন্তু পোর্ট {device_port} ব্যস্ত/হ্যাং ({tcp_err}) — মেশিন একবার রিস্টার্ট করুন'
+    return None, f'LAN নেটওয়ার্কে {device_ip} পাওয়া যাচ্ছে না (কেবল/সুইচ বা মেশিন পাওয়ার চেক করুন)'
 
 def _fast_read_attendance(conn):
     """
@@ -1557,37 +1671,37 @@ def _fast_read_attendance(conn):
     return pairs
 
 def ping_zk_device_fast():
-    """Fast 0.3s device status check without downloading all 30k+ attendance records."""
+    """Fast (<3s) device status check without downloading all 30k+ attendance records."""
     device_ip, device_port = get_zk_device_config()
-    last_err = ''
     with zk_sync_lock:
-        for use_udp in (False, True):
-            conn = None
+        conn, err = _connect_zk_fast(device_ip, device_port, transfer_timeout=6)
+        if not conn:
+            device_att_cache['is_online'] = False
+            device_att_cache['last_error'] = err
+            return False, '', 0, 0, err
+        try:
+            dev_name = ''
             try:
-                conn = _open_zk_connection(device_ip, device_port, timeout=5, force_udp=use_udp)
-                dev_name = ''
-                try:
-                    dev_name = conn.get_device_name() or ''
-                except Exception:
-                    pass
-                conn.read_sizes()
-                device_att_cache['is_online'] = True
-                device_att_cache['device_name'] = dev_name
-                device_att_cache['device_users'] = int(conn.users or 0)
-                device_att_cache['total_device_punches'] = int(conn.records or 0)
-                device_att_cache['last_error'] = ''
-                return True, dev_name, int(conn.users or 0), int(conn.records or 0), ''
-            except Exception as ex:
-                last_err = str(ex)
-            finally:
-                if conn:
-                    try:
-                        conn.disconnect()
-                    except Exception:
-                        pass
-    device_att_cache['is_online'] = False
-    device_att_cache['last_error'] = last_err
-    return False, '', 0, 0, last_err
+                dev_name = conn.get_device_name() or ''
+            except Exception:
+                pass
+            conn.read_sizes()
+            device_att_cache['is_online'] = True
+            device_att_cache['device_name'] = dev_name
+            device_att_cache['device_users'] = int(conn.users or 0)
+            device_att_cache['total_device_punches'] = int(conn.records or 0)
+            device_att_cache['last_error'] = ''
+            return True, dev_name, int(conn.users or 0), int(conn.records or 0), ''
+        except Exception as ex:
+            err_s = str(ex)
+            device_att_cache['is_online'] = False
+            device_att_cache['last_error'] = err_s
+            return False, '', 0, 0, err_s
+        finally:
+            try:
+                conn.disconnect()
+            except Exception:
+                pass
 
 def get_zk_device_config():
     try:
@@ -1670,6 +1784,54 @@ def api_zk_settings():
         'latest_punch': latest_p
     })
 
+def _flush_pending_transfers_on_conn(zk_conn):
+    """Push any queued pending_zk_transfers while we already hold an open ZKTeco connection."""
+    pending = _get_pending_transfer_ids()
+    if not pending:
+        return []
+    conn_db = get_db()
+    rows = conn_db.execute(
+        f"SELECT emp_id_en, name_en, name_bn FROM employees WHERE emp_id_en IN ({','.join('?' for _ in pending)})",
+        pending
+    ).fetchall()
+    conn_db.close()
+    if not rows:
+        _clear_pending_transfers(pending)
+        return []
+
+    existing_users = zk_conn.get_users() or []
+    existing_by_pin = {str(u.user_id).strip(): u for u in existing_users}
+    used_uids = {int(u.uid) for u in existing_users if u.uid is not None}
+    next_uid = (max(used_uids) + 1) if used_uids else 1
+    pushed = []
+
+    for r in rows:
+        pin = str(r[0] or '').strip()
+        if not pin or not pin.isdigit():
+            continue
+        raw_name = str(r[1] or r[2] or f'EMP {pin}')
+        ascii_name = re.sub(r'[^\x20-\x7E]', '', raw_name).strip()[:24] or f'EMP {pin}'
+        try:
+            if pin in existing_by_pin:
+                u = existing_by_pin[pin]
+                zk_conn.set_user(
+                    uid=int(u.uid), name=ascii_name, privilege=int(u.privilege or 0),
+                    password=str(u.password or ''), group_id=str(u.group_id or ''),
+                    user_id=pin, card=int(u.card or 0)
+                )
+            else:
+                while next_uid in used_uids:
+                    next_uid += 1
+                zk_conn.set_user(uid=next_uid, name=ascii_name, privilege=0, password='', group_id='', user_id=pin, card=0)
+                used_uids.add(next_uid)
+                next_uid += 1
+            pushed.append(pin)
+        except Exception as ex:
+            print(f"Auto-flush transfer failed for {pin}: {ex}")
+    if pushed:
+        _clear_pending_transfers(pushed)
+    return pushed
+
 def sync_punches_from_device(force=False):
     import time
     now = time.time()
@@ -1680,28 +1842,33 @@ def sync_punches_from_device(force=False):
     device_ip, device_port = get_zk_device_config()
     last_err = ''
     punch_pairs = None
+    auto_pushed = []
 
     with zk_sync_lock:
-        for use_udp in (False, True):
-            conn = None
+        conn, err = _connect_zk_fast(device_ip, device_port, transfer_timeout=25)
+        if not conn:
+            last_err = err
+        else:
             try:
-                conn = _open_zk_connection(device_ip, device_port, timeout=25, force_udp=use_udp)
                 try:
                     device_att_cache['device_name'] = conn.get_device_name() or ''
                 except Exception:
                     pass
+                # Also flush any queued new worker IDs automatically!
+                try:
+                    auto_pushed = _flush_pending_transfers_on_conn(conn)
+                except Exception:
+                    pass
                 punch_pairs = _fast_read_attendance(conn)
                 last_err = ''
-                break
             except Exception as ex:
                 last_err = str(ex)
                 punch_pairs = None
             finally:
-                if conn:
-                    try:
-                        conn.disconnect()
-                    except Exception:
-                        pass
+                try:
+                    conn.disconnect()
+                except Exception:
+                    pass
 
     if punch_pairs is not None:
         by_date = {}
@@ -1718,6 +1885,7 @@ def sync_punches_from_device(force=False):
         latest_p = latest_db_p or (punch_pairs[-1][1] if punch_pairs else None)
 
         device_att_cache['last_sync'] = now
+        device_att_cache['last_success_time'] = datetime.now().strftime('%I:%M %p')
         device_att_cache['punches_by_date'] = by_date
         device_att_cache['all_dates'] = all_dates
         device_att_cache['latest_punch'] = latest_p
@@ -1725,6 +1893,8 @@ def sync_punches_from_device(force=False):
         device_att_cache['last_new_saved'] = new_saved
         device_att_cache['is_online'] = True
         device_att_cache['last_error'] = ''
+        if auto_pushed:
+            print(f"Auto-transferred queued IDs to ZKTeco: {auto_pushed}")
         return by_date, all_dates, True
     else:
         print("Device sync error:", last_err)
@@ -1732,6 +1902,99 @@ def sync_punches_from_device(force=False):
         device_att_cache['is_online'] = False
         device_att_cache['last_error'] = last_err
         return device_att_cache.get('punches_by_date', {}), device_att_cache.get('all_dates', []), False
+
+def _zk_auto_sync_daemon():
+    """
+    Background auto-sync worker: checks every 90 seconds if ZKTeco machine is reachable on LAN.
+    The moment the machine comes online (even briefly), it automatically saves all new punches
+    to personal_files.db and flushes any queued new employee IDs!
+    """
+    import time
+    time.sleep(10)  # Let Flask finish starting up
+    last_full_sync = 0
+    while True:
+        try:
+            if device_att_cache.get('auto_sync_enabled', True) and not os.environ.get('RENDER'):
+                device_att_cache['last_auto_check'] = datetime.now().strftime('%I:%M %p')
+                ip, port = get_zk_device_config()
+                # Ultra-lightweight 1.2s probe (zero load when offline!)
+                if _tcp_port_probe(ip, port, timeout=1.2):
+                    now = time.time()
+                    has_pending = len(_get_pending_transfer_ids()) > 0
+                    # Full sync every 5 minutes, OR immediately if device just came back online or IDs are queued!
+                    if (not device_att_cache.get('is_online')) or has_pending or (now - last_full_sync >= 300):
+                        _, _, ok = sync_punches_from_device(force=True)
+                        if ok:
+                            last_full_sync = time.time()
+                else:
+                    device_att_cache['is_online'] = False
+        except Exception as ex:
+            print("Auto-sync daemon error:", ex)
+        time.sleep(90)
+
+_auto_sync_started = False
+def start_zk_auto_sync_once():
+    global _auto_sync_started
+    if _auto_sync_started or os.environ.get('RENDER'):
+        return
+    _auto_sync_started = True
+    t = threading.Thread(target=_zk_auto_sync_daemon, daemon=True, name='zk-auto-sync')
+    t.start()
+
+@app.route('/api/zk-discover', methods=['POST', 'GET'])
+def api_zk_discover():
+    """Fast 1.5s parallel LAN scan (x.x.x.1-254, port 4370) to auto-find ZKTeco machine if its IP changed."""
+    import socket, concurrent.futures
+    cur_ip, cur_port = get_zk_device_config()
+    parts = cur_ip.split('.')
+    prefix = '.'.join(parts[:3]) if len(parts) == 4 else '192.168.0'
+
+    def probe(host_num):
+        ip = f"{prefix}.{host_num}"
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.55)
+        try:
+            if s.connect_ex((ip, cur_port)) == 0:
+                return ip
+        except Exception:
+            pass
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=80) as ex:
+        found_ips = [ip for ip in ex.map(probe, range(1, 255)) if ip]
+
+    if not found_ips:
+        return jsonify({
+            'success': False,
+            'found': [],
+            'subnet': f'{prefix}.1-254',
+            'message': f'পুরো নেটওয়ার্ক ({prefix}.1–254, পোর্ট {cur_port}) স্ক্যান করে কোনো ZKTeco মেশিন পাওয়া যায়নি। মেশিনের LAN কেবল, সুইচ ও পাওয়ার চেক করুন।'
+        })
+
+    best_ip = found_ips[0]
+    # Save discovered IP automatically if different
+    if best_ip != cur_ip:
+        conn = get_db()
+        conn.execute("UPDATE factory_settings SET zk_device_ip = ? WHERE id = 1", (best_ip,))
+        conn.commit()
+        conn.close()
+    # Trigger immediate sync!
+    by_date, _, ok = sync_punches_from_device(force=True)
+    total_saved, latest_db_p, total_days = get_biometric_db_stats()
+    return jsonify({
+        'success': True,
+        'found': found_ips,
+        'selected_ip': best_ip,
+        'synced': ok,
+        'total_saved_punches': total_saved,
+        'latest_punch': fmt_dt_ampm(latest_db_p),
+        'message': f'মেশিন খুঁজে পাওয়া গেছে: {best_ip}:{cur_port}! স্বয়ংক্রিয়ভাবে IP সেভ ও {total_saved}টি পাঞ্চ সিঙ্ক হয়েছে।'
+    })
 
 @app.route('/api/zk-transfer-user', methods=['POST'])
 def api_zk_transfer_user():
@@ -1767,20 +2030,22 @@ def api_zk_transfer_user():
     last_err = ''
 
     with zk_sync_lock:
-        zk_conn = None
-        for use_udp in (False, True):
-            try:
-                zk_conn = _open_zk_connection(device_ip, device_port, timeout=15, force_udp=use_udp)
-                last_err = ''
-                break
-            except Exception as ex:
-                last_err = str(ex)
-                zk_conn = None
+        zk_conn, last_err = _connect_zk_fast(device_ip, device_port, transfer_timeout=15)
 
         if not zk_conn:
+            # Auto-queue pending IDs so the background auto-sync pushes them the moment the machine comes online!
+            queued_pins = [str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip().isdigit()]
+            if not all_missing and queued_pins:
+                _queue_pending_transfers(queued_pins)
+                return jsonify({
+                    'success': True,
+                    'queued': True,
+                    'pending_count': len(_get_pending_transfer_ids()),
+                    'message': f'মেশিন ({device_ip}) এখন অফলাইন ({last_err})। তবে কর্মী ID {", ".join(queued_pins)} অটো-কিউতে সেভ রাখা হয়েছে — মেশিন অনলাইন হওয়ামাত্রই স্বয়ংক্রিয়ভাবে ট্রান্সফার হয়ে যাবে!'
+                })
             return jsonify({
                 'success': False,
-                'message': f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({last_err or "অফলাইন"})। মেশিন অনলাইন আছে কিনা চেক করুন।'
+                'message': f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({last_err or "অফলাইন"})। মেশিনের LAN কেবল/পাওয়ার চেক করুন অথবা "🔍 অটো-খুঁজুন" বাটনে ক্লিক করুন।'
             }), 503
 
         try:
@@ -2821,6 +3086,11 @@ def get_daily_attendance():
         'device_online': device_online,
         'device_ip': device_ip,
         'device_port': device_port,
+        'auto_sync_enabled': device_att_cache.get('auto_sync_enabled', True),
+        'last_auto_check': device_att_cache.get('last_auto_check'),
+        'last_success_time': device_att_cache.get('last_success_time'),
+        'pending_transfer_ids': _get_pending_transfer_ids(),
+        'last_device_error': device_att_cache.get('last_error', ''),
         'total_saved_punches': total_saved_punches,
         'total_saved_days': total_saved_days,
         'latest_punch': fmt_dt_ampm(latest_saved_punch or device_att_cache.get('latest_punch')),
@@ -3347,6 +3617,9 @@ def open_browser(port=5050):
         webbrowser.open(f'http://127.0.0.1:{port}')
     except Exception:
         pass
+
+# Start background auto-sync worker automatically when server runs locally
+start_zk_auto_sync_once()
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5050))
