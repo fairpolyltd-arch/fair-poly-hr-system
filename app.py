@@ -2446,11 +2446,18 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
     night_score = 0
     day_score = 0
 
-    # 1. Early morning 01:00 - 05:30 OUT punches on Sun..Fri (definitive Night shift)
+    # 1. Early morning 01:00 - 05:30 OUT punches on Sun..Fri (definitive Night shift,
+    #    UNLESS the previous day was a Day-shift morning arrival without an evening Night-IN -> extreme Day OT)
     for offset in range(1, 7):
         d = week_sat + timedelta(days=offset)
         if any(datetime_time(1, 0) <= p.time() <= datetime_time(5, 30) for p in by_day.get(d, [])):
-            night_score += 15
+            prev_pts = by_day.get(d - timedelta(days=1), [])
+            prev_had_day_in = any(datetime_time(5, 30) <= p.time() <= datetime_time(11, 0) for p in prev_pts)
+            prev_had_night_in = any(p.time() >= datetime_time(18, 30) for p in prev_pts)
+            if prev_had_night_in:
+                night_score += 20
+            elif not prev_had_day_in:
+                night_score += 15
 
     # 2. Friday morning (02:00 - 09:30) OUT punch with NO Friday evening punch = Thursday Night OUT
     fri_pts = by_day.get(week_fri, [])
@@ -2460,17 +2467,17 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
     ):
         night_score += 25
 
-    # 3. Saturday start-of-week signal
+    # 3. Saturday start-of-week signal (Night shift IN starts >= 18:30, NOT 17:30 Day-shift exit)
     prev_fri_pts = by_day.get(prev_fri, [])
     # Prev Friday counts as starting a Night shift only if it has an evening punch WITHOUT a morning-start day shift
     prev_fri_started_night = (
-        any(p.time() >= datetime_time(17, 30) for p in prev_fri_pts)
+        any(p.time() >= datetime_time(18, 30) for p in prev_fri_pts)
         and not any(datetime_time(6, 0) <= p.time() <= datetime_time(10, 0) for p in prev_fri_pts)
     )
     sat_pts = by_day.get(week_sat, [])
     if sat_pts:
         first_t = sat_pts[0].time()
-        if first_t >= datetime_time(17, 30):
+        if first_t >= datetime_time(18, 30):
             night_score += 20
         elif datetime_time(5, 30) <= first_t <= datetime_time(15, 0):
             if not prev_fri_started_night:
@@ -2481,11 +2488,20 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
             d = week_sat + timedelta(days=offset)
             pts = by_day.get(d, [])
             if pts:
-                if pts[0].time() >= datetime_time(17, 30):
+                if pts[0].time() >= datetime_time(18, 30):
                     night_score += 15
                 elif datetime_time(5, 30) <= pts[0].time() <= datetime_time(15, 0):
                     day_score += 10
                 break
+
+    # 3b. Regular morning arrivals (07:15 - 10:30) on Sun..Thu with NO prior-evening Night-IN (>= 18:30) = Day shift
+    for offset in range(1, 6):
+        d = week_sat + timedelta(days=offset)
+        pts = by_day.get(d, [])
+        if any(datetime_time(7, 15) <= p.time() <= datetime_time(10, 30) for p in pts):
+            prev_pts = by_day.get(d - timedelta(days=1), [])
+            if not any(p.time() >= datetime_time(18, 30) for p in prev_pts):
+                day_score += 8
 
     # 4. Regular Day-Shift 5 PM afternoon out-punches (03:30 PM - 05:45 PM)
     for offset in range(0, 6):
@@ -2640,8 +2656,8 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
 
     if weekly_shift == 'Night':
         # 🌙 NIGHT SHIFT (08:00 PM - 05:00 AM, grace until 08:15 PM)
-        # Evening punch on cur_date (17:00 - 23:59) is IN; morning punch on cur_date belongs to previous night's OUT!
-        night_in = [p for p in t_pts if datetime_time(17, 0) <= p.time() <= datetime_time(23, 59)]
+        # Evening punch on cur_date (18:00 - 23:59) is IN; morning punch on cur_date belongs to previous night's OUT!
+        night_in = [p for p in t_pts if datetime_time(18, 0) <= p.time() <= datetime_time(23, 59)]
         next_morning_pts = [p for p in next_pts if p.time() <= datetime_time(10, 30)]
 
         if night_in:
@@ -2780,15 +2796,33 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 'day_punches': len(t_pts)
             }
 
+    # Future date (hasn't happened yet) -> never mark Head Office Present or workers Absent
+    if cur_date > now_dt.date():
+        return {
+            'shift': 'ভবিষ্যৎ তারিখ',
+            'shift_type': '-',
+            'shift_badge': '📅 ভবিষ্যৎ',
+            'in_time': '—',
+            'out_time': '—',
+            'duration': 'ভবিষ্যৎ তারিখ',
+            'ot_hours': 0,
+            'punch_count': 0,
+            'status': 'Future',
+            'status_bn': 'ভবিষ্যৎ তারিখ',
+            'weekly_shift': weekly_shift,
+            'day_punches': 0
+        }
+
     # No matching punch -> Head Office default / Leave / Absent
     if is_ho:
+        ho_ongoing = is_today and now_dt.time() < datetime_time(17, 0)
         return {
             'shift': 'অফিস শিফট (০৮:০০ AM - ০৫:০০ PM)',
             'shift_type': 'Day',
             'shift_badge': '🏢 অফিস',
             'in_time': '08:00 AM',
-            'out_time': '05:00 PM',
-            'duration': '৯ ঘণ্টা (অফিস সময়)',
+            'out_time': '—' if ho_ongoing else '05:00 PM',
+            'duration': 'অফিস চলমান' if ho_ongoing else '৯ ঘণ্টা (অফিস সময়)',
             'ot_hours': 0,
             'punch_count': 0,
             'status': 'Present',

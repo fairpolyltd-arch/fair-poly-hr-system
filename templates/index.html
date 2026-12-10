@@ -2694,9 +2694,12 @@
                 <!-- DEVICE CONNECTION & DATE SELECTOR CARD -->
                 <div class="payroll-config-card" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:18px; margin-bottom:20px;">
                     <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:flex-end;">
-                        <div style="width:200px;">
+                        <div style="width:230px;">
                             <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">📅 হাজিরার তারিখ (Select Date):</label>
-                            <input type="date" id="dailyAttDateInput" onchange="loadDailyAttendance()" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; width:100%; font-weight:600; color:#0f172a;">
+                            <div style="display:flex; gap:6px;">
+                                <input type="date" id="dailyAttDateInput" onchange="loadDailyAttendance()" style="padding:9px; background:white; border:1px solid #cbd5e1; border-radius:6px; flex:1; font-weight:600; color:#0f172a;">
+                                <button type="button" class="btn btn-secondary" style="padding:8px 10px; font-weight:bold; font-size:12px; background:#2563eb; color:white; border:none; border-radius:6px; cursor:pointer; white-space:nowrap;" onclick="loadTodayAttendance()" title="আজকের তারিখের হাজিরা দেখুন">আজকে</button>
+                            </div>
                         </div>
                         <div style="width:220px;">
                             <label style="font-weight:600; display:block; margin-bottom:6px; color:#1e293b;">পাসকৃত তারিখসমূহ (Available Dates):</label>
@@ -3260,7 +3263,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261209b"></script>
+    <script src="/static/js/app.js?v=20261210"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

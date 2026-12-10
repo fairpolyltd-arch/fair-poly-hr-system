@@ -2937,6 +2937,12 @@ function printSalarySheetOnly() {
 
 let currentDailyAttRecords = [];
 
+function loadTodayAttendance() {
+    const dateInput = document.getElementById('dailyAttDateInput');
+    if (dateInput) dateInput.value = '';
+    loadDailyAttendance('');
+}
+
 async function loadDailyAttendance(targetDate) {
     const dateInput = document.getElementById('dailyAttDateInput');
     const titleEl = document.getElementById('dailyAttDateTitle');
@@ -3042,10 +3048,22 @@ async function loadDailyAttendance(targetDate) {
                 }
             }
 
-            // If 0 punches on this date, show helper notification banner
+            // If 0 punches on this date or future date, show helper notification banner
             const noticeBox = document.getElementById('zkSyncNotice');
             if (noticeBox) {
-                if ((s.total_punches || 0) === 0) {
+                const isFutureDate = data.today_date && data.date && data.date > data.today_date;
+                if (isFutureDate) {
+                    const jumpDate = data.today_date || data.latest_available_date;
+                    noticeBox.innerHTML = `
+                        <div style="color:#b91c1c;">
+                            ⚠️ <strong>আপনি ভবিষ্যতের তারিখ (${data.date}) সিলেক্ট করেছেন!</strong> আজকের তারিখ হলো <strong>${data.today_date}</strong> (সর্বশেষ পাঞ্চ: ${data.latest_punch || data.latest_available_date || 'নেই'})।<br>
+                            আজকের আসল হাজিরা দেখতে ডানপাশের <strong>📅 আজকের হাজিরা দেখুন</strong> বাটনে ক্লিক করুন।
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button type="button" class="btn btn-sm" onclick="loadDailyAttendance('${jumpDate}')" style="background:#dc2626; color:white; font-size:12px; font-weight:bold; border:none;">📅 আজকের হাজিরা (${jumpDate}) দেখুন</button>
+                        </div>
+                    `;
+                } else if ((s.total_punches || 0) === 0) {
                     const hasPrevDate = data.latest_available_date && data.latest_available_date !== data.date && (data.available_dates || []).length > 0;
                     noticeBox.innerHTML = `
                         <div>
@@ -3164,6 +3182,14 @@ async function syncZKLivePunches() {
         const data = await res.json();
         if (data.success) {
             alert(`✅ ${data.message}`);
+            // If user had a future date selected, jump automatically to latest synced date (today)
+            const dateInput = document.getElementById('dailyAttDateInput');
+            const latestDate = data.latest_punch ? String(data.latest_punch).slice(0, 10) : '';
+            if (dateInput && latestDate && dateInput.value && dateInput.value > latestDate) {
+                dateInput.value = latestDate;
+                await loadDailyAttendance(latestDate);
+                return;
+            }
         } else {
             alert(`⚠️ ${data.message}\n\n💡 পরামর্শ: মেশিন অনলাইন হওয়ামাত্রই ব্যাকগ্রাউন্ড অটো-সিঙ্ক নিজ থেকেই সব পাঞ্চ সেভ করে নেবে। আর IP বদলে থাকলে "🔍 অটো-খুঁজুন" বাটনে ক্লিক করুন।`);
         }
@@ -3347,6 +3373,8 @@ function renderDailyAttendanceTable(records) {
             statusBadge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🏖️ ${r.status_bn || 'সাপ্তাহিক ছুটি'}</span>`;
         } else if (r.status === 'Leave') {
             statusBadge = `<span style="background:#f0fdf4; color:#0f766e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">📝 ${r.status_bn || 'ছুটি'}</span>`;
+        } else if (r.status === 'Future') {
+            statusBadge = `<span style="background:#f1f5f9; color:#475569; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">📅 ${r.status_bn || 'ভবিষ্যৎ তারিখ'}</span>`;
         } else {
             statusBadge = `<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">❌ ${r.status_bn || 'অনুপস্থিত'}</span>`;
         }
