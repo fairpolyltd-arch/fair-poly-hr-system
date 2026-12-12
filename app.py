@@ -11,6 +11,9 @@ from datetime import datetime, date, timedelta, timezone, time as datetime_time
 from flask import Flask, render_template, request, jsonify, send_file
 
 BD_TZ = timezone(timedelta(hours=6))
+CLOUD_RENDER_URL = os.environ.get('FAIRPOLY_CLOUD_URL', 'https://fair-poly-hr-system.onrender.com').rstrip('/')
+CLOUD_SYNC_KEY = os.environ.get('FAIRPOLY_SYNC_KEY', 'fairpoly-zk-sync-2026-cgza214460026')
+online_publish_lock = threading.Lock()
 
 def bd_now():
     """Always return Bangladesh local time (UTC+6) as naive datetime (fixes UTC offset on Render)."""
@@ -1909,21 +1912,122 @@ def sync_punches_from_device(force=False):
         device_att_cache['last_error'] = last_err
         return device_att_cache.get('punches_by_date', {}), device_att_cache.get('all_dates', []), False
 
+def _push_recent_punches_to_cloud(days=3):
+    """Push recent biometric punches directly to Render cloud API (instant live sync, zero redeploy wait)."""
+    if os.environ.get('RENDER'):
+        return False, 0, 'Already on cloud'
+    try:
+        import requests
+        cutoff = (bd_now().date() - timedelta(days=days)).strftime('%Y-%m-%d')
+        conn = get_db()
+        rows = conn.execute(
+            "SELECT emp_pin, punch_time FROM biometric_punches WHERE punch_date >= ? ORDER BY punch_time ASC",
+            (cutoff,)
+        ).fetchall()
+        conn.close()
+        if not rows:
+            return True, 0, 'No recent punches'
+        payload = {'punches': [[str(r[0]), str(r[1])] for r in rows]}
+        resp = requests.post(
+            f"{CLOUD_RENDER_URL}/api/cloud/push-punches",
+            json=payload,
+            headers={'X-Sync-Key': CLOUD_SYNC_KEY},
+            timeout=20
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get('success'):
+                now_str = bd_now().strftime('%I:%M %p')
+                device_att_cache['last_cloud_push'] = now_str
+                device_att_cache['cloud_push_ok'] = True
+                device_att_cache['last_cloud_inserted'] = int(data.get('inserted', 0))
+                return True, int(data.get('inserted', 0)), now_str
+        return False, 0, f"HTTP {resp.status_code}"
+    except Exception as ex:
+        device_att_cache['cloud_push_ok'] = False
+        return False, 0, str(ex)
+
+
+def _publish_db_to_github(sync_device_first=False):
+    """Stage and push ONLY personal_files.db to GitHub origin/main if changed (keeps Render DB permanently backed up)."""
+    if os.environ.get('RENDER'):
+        return False, False, 'এই অপশনটি শুধুমাত্র অফিসের লোকাল পিসি থেকে কাজ করে।'
+    import subprocess
+    if not online_publish_lock.acquire(blocking=False):
+        return False, False, 'আরেকটি অনলাইন সিঙ্ক ইতিমধ্যেই চলছে, অনুগ্রহ করে একটু পর চেষ্টা করুন।'
+    try:
+        repo_dir = os.path.dirname(os.path.abspath(__file__))
+        env = os.environ.copy()
+        local_app = env.get('LOCALAPPDATA', '')
+        extra_paths = [
+            os.path.join(local_app, 'Programs', 'Git', 'cmd'),
+            os.path.join(local_app, 'Programs', 'gh', 'bin'),
+        ]
+        env['PATH'] = os.pathsep.join([p for p in extra_paths if p and os.path.isdir(p)] + [env.get('PATH', '')])
+
+        if sync_device_first:
+            try:
+                sync_punches_from_device(force=True)
+            except Exception:
+                pass
+
+        # Also push recent punches immediately to live Render memory/DB so user sees them right away
+        _push_recent_punches_to_cloud(days=3)
+
+        # Check if personal_files.db actually changed
+        st_res = subprocess.run(['git', 'status', '--porcelain', 'personal_files.db'], cwd=repo_dir, env=env, capture_output=True, text=True)
+        if not (st_res.stdout or '').strip():
+            now_str = bd_now().strftime('%I:%M %p')
+            device_att_cache['last_github_sync'] = now_str
+            return True, False, 'ডাটাবেজে কোনো নতুন পরিবর্তন নেই — অনলাইন ইতিমধ্যেই আপডেটেড আছে।'
+
+        subprocess.run(['git', 'add', 'personal_files.db'], cwd=repo_dir, env=env, check=True, capture_output=True, text=True)
+        diff_res = subprocess.run(['git', 'diff', '--cached', '--quiet', 'personal_files.db'], cwd=repo_dir, env=env)
+        if diff_res.returncode != 0:
+            ts = bd_now().strftime('%Y-%m-%d %I:%M %p')
+            subprocess.run(
+                ['git', 'commit', '-m', f'chore: Auto-sync latest HR database & punches ({ts})'],
+                cwd=repo_dir, env=env, check=True, capture_output=True, text=True
+            )
+
+        push_res = subprocess.run(
+            ['git', 'push', 'origin', 'main'],
+            cwd=repo_dir, env=env, capture_output=True, text=True, timeout=90
+        )
+        if push_res.returncode != 0:
+            err_txt = (push_res.stderr or push_res.stdout or 'Unknown git push error').strip()
+            return False, False, f'GitHub পুশ ব্যর্থ হয়েছে: {err_txt}'
+
+        now_str = bd_now().strftime('%I:%M %p')
+        device_att_cache['last_github_sync'] = now_str
+        return True, True, 'সর্বশেষ ডাটাবেজ ও হাজিরা GitHub-এ সফলভাবে পুশ হয়েছে! ১-২ মিনিটের মধ্যে অনলাইন (fair-poly-hr-system.onrender.com) অটো-আপডেট হয়ে লোকালের সমান হয়ে যাবে।'
+    except Exception as e:
+        return False, False, f'অনলাইন সিঙ্ক ব্যর্থ হয়েছে: {str(e)}'
+    finally:
+        online_publish_lock.release()
+
+
 def _zk_auto_sync_daemon():
     """
-    Background auto-sync worker: checks every 90 seconds if ZKTeco machine is reachable on LAN.
-    The moment the machine comes online (even briefly), it automatically saves all new punches
-    to personal_files.db and flushes any queued new employee IDs!
+    Background auto-sync worker (runs on office PC only):
+    1. Every 90s: checks ZKTeco machine on LAN; when reachable, saves new punches to personal_files.db
+       and flushes any queued new employee IDs.
+    2. Every 5 min (or right after new punches): pushes recent punches live to Render cloud API (instant!).
+    3. Every 30 min: if personal_files.db changed, auto-commits & pushes personal_files.db to GitHub
+       so Render keeps permanent backups of all workers, manual entries, payroll, and punches!
     """
     import time
     time.sleep(10)  # Let Flask finish starting up
     last_full_sync = 0
+    last_cloud_push = 0
+    last_github_backup = 0
     while True:
         try:
             if device_att_cache.get('auto_sync_enabled', True) and not os.environ.get('RENDER'):
-                device_att_cache['last_auto_check'] = datetime.now().strftime('%I:%M %p')
+                device_att_cache['last_auto_check'] = bd_now().strftime('%I:%M %p')
                 ip, port = get_zk_device_config()
-                # Ultra-lightweight 1.2s probe (zero load when offline!)
+                synced_now = False
+                # 1. Ultra-lightweight 1.2s probe (zero load when offline!)
                 if _tcp_port_probe(ip, port, timeout=1.2):
                     now = time.time()
                     has_pending = len(_get_pending_transfer_ids()) > 0
@@ -1932,8 +2036,24 @@ def _zk_auto_sync_daemon():
                         _, _, ok = sync_punches_from_device(force=True)
                         if ok:
                             last_full_sync = time.time()
+                            synced_now = True
                 else:
                     device_att_cache['is_online'] = False
+
+                # 2. Instant Live Cloud Punch Push (every 5 min or right after device sync)
+                now = time.time()
+                if synced_now or (now - last_cloud_push >= 300):
+                    ok_cp, _, _ = _push_recent_punches_to_cloud(days=3)
+                    if ok_cp:
+                        last_cloud_push = time.time()
+
+                # 3. Permanent GitHub DB Auto-Backup (every 30 min, only if personal_files.db changed)
+                if now - last_github_backup >= 1800:
+                    ok_gh, pushed, msg_gh = _publish_db_to_github(sync_device_first=False)
+                    if ok_gh:
+                        last_github_backup = time.time()
+                        if pushed:
+                            print("Auto-synced personal_files.db to GitHub:", msg_gh)
         except Exception as ex:
             print("Auto-sync daemon error:", ex)
         time.sleep(90)
@@ -2302,12 +2422,68 @@ def api_import_usb_punches():
         'message': f'USB ফাইল থেকে {len(punch_pairs)}টি পাঞ্চ পড়া হয়েছে (নতুন সেভ: {new_saved}টি, মোট স্থায়ী রেকর্ড: {total_saved}টি)।'
     })
 
+@app.route('/api/cloud/push-punches', methods=['POST'])
+def api_cloud_push_punches():
+    """Receive live biometric punches pushed from the office PC so online Render stays real-time."""
+    req_key = request.headers.get('X-Sync-Key', '').strip()
+    if not req_key or req_key != CLOUD_SYNC_KEY:
+        return jsonify({'success': False, 'error': 'Unauthorized sync key'}), 403
+    data = request.get_json(silent=True) or {}
+    punches = data.get('punches') or []
+    if not isinstance(punches, list):
+        return jsonify({'success': False, 'error': 'Invalid payload'}), 400
+
+    inserted = 0
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        for item in punches:
+            if not isinstance(item, (list, tuple)) or len(item) < 2:
+                continue
+            pin = str(item[0]).strip()
+            ptime = str(item[1]).strip()
+            if not pin or len(ptime) < 19:
+                continue
+            pdate = ptime[:10]
+            cur.execute(
+                "INSERT OR IGNORE INTO biometric_punches (emp_pin, punch_time, punch_date, source) VALUES (?, ?, ?, 'cloud_push')",
+                (pin, ptime, pdate)
+            )
+            if cur.rowcount > 0:
+                inserted += 1
+        conn.commit()
+        total_saved = cur.execute("SELECT COUNT(*) FROM biometric_punches").fetchone()[0]
+        conn.close()
+        device_att_cache['last_cloud_receive'] = bd_now().strftime('%I:%M %p')
+        return jsonify({'success': True, 'received': len(punches), 'inserted': inserted, 'total_saved': total_saved})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
 @app.route('/api/sync-zk-device', methods=['POST', 'GET'])
 def api_sync_zk_device():
-    by_date, all_dates, online = sync_punches_from_device(force=True)
     device_ip, device_port = get_zk_device_config()
+    if os.environ.get('RENDER'):
+        total_saved, latest_db_p, total_days = get_biometric_db_stats()
+        return jsonify({
+            'success': True,
+            'is_cloud_render': True,
+            'device_online': False,
+            'device_ip': device_ip,
+            'device_port': device_port,
+            'message': f'☁️ এটি অনলাইন ক্লাউড সার্ভার (Render)। অফিসের লোকাল পিসি থেকে অটোমেটিক লাইভ পাঞ্চ এখানে সিঙ্ক হয়ে আসে। বর্তমানে {total_saved:,}টি পাঞ্চ ({total_days} দিন, সর্বশেষ: {fmt_dt_ampm(latest_db_p)}) সংরক্ষিত আছে।',
+            'today_workers': 0,
+            'new_saved': 0,
+            'total_saved_punches': total_saved,
+            'total_saved_days': total_days,
+            'latest_punch': latest_db_p,
+            'total_device_punches': 0
+        })
+    by_date, all_dates, online = sync_punches_from_device(force=True)
+    if online:
+        _push_recent_punches_to_cloud(days=3)
     total_saved, latest_db_p, total_days = get_biometric_db_stats()
-    today_str = datetime.now().strftime('%Y-%m-%d')
+    today_str = bd_now().strftime('%Y-%m-%d')
     today_cnt = len(by_date.get(today_str, {}))
     new_saved = device_att_cache.get('last_new_saved', 0) if online else 0
     return jsonify({
@@ -2316,7 +2492,7 @@ def api_sync_zk_device():
         'device_ip': device_ip,
         'device_port': device_port,
         'message': (
-            f'মেশিন ({device_ip}) থেকে সফলভাবে সিঙ্ক ও ডাটাবেজে স্থায়ীভাবে সেভ হয়েছে! '
+            f'মেশিন ({device_ip}) থেকে সফলভাবে সিঙ্ক ও ডাটাবেজে স্থায়ীভাবে সেভ হয়েছে এবং অনলাইনেও পাঠানো হয়েছে! '
             f'নতুন পাঞ্চ: {new_saved}টি | আজকের উপস্থিতি: {today_cnt} জন | মোট সংরক্ষিত পাঞ্চ: {total_saved}টি।'
         ) if online else (
             f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({device_att_cache.get("last_error") or "অফলাইন"})। '
@@ -2332,10 +2508,28 @@ def api_sync_zk_device():
 
 @app.route('/api/check-zk-device', methods=['GET', 'POST'])
 def check_zk_device():
-    online, dev_name, dev_users, dev_records, err_msg = ping_zk_device_fast()
     device_ip, device_port = get_zk_device_config()
-    zk_db_exists = os.path.exists(ZK_DB_PATH)
     total_saved, latest_db_p, total_days = get_biometric_db_stats()
+    if os.environ.get('RENDER'):
+        return jsonify({
+            'success': True,
+            'is_cloud_render': True,
+            'device_ip': device_ip,
+            'device_port': device_port,
+            'device_online': False,
+            'device_name': 'Cloud Live Receiver (Render)',
+            'device_users': 0,
+            'device_records': 0,
+            'zk_db_connected': False,
+            'total_saved_punches': total_saved,
+            'total_saved_days': total_days,
+            'latest_punch': fmt_dt_ampm(latest_db_p),
+            'today_punches_count': 0,
+            'total_db_punches': total_saved,
+            'message': f'☁️ এটি অনলাইন ক্লাউড সার্ভার (Render) — সরাসরি অফিসের প্রাইভেট LAN ({device_ip}:{device_port})-এ পিং করা যায় না। অফিসের লোকাল পিসি থেকে প্রতি ৫ মিনিটে লাইভ পাঞ্চ ও প্রতি ৩০ মিনিটে পূর্ণ ডাটাবেজ অটো-সিঙ্ক হয়।'
+        })
+    online, dev_name, dev_users, dev_records, err_msg = ping_zk_device_fast()
+    zk_db_exists = os.path.exists(ZK_DB_PATH)
     latest_punch = latest_db_p or device_att_cache.get('latest_punch')
     total_punches = total_saved
 
@@ -4264,7 +4458,7 @@ def _build_dashboard_summary():
     device_ip, device_port = get_zk_device_config()
     total_saved_punches, latest_saved_punch, total_saved_days = get_biometric_db_stats()
     pending_ids = _get_pending_transfer_ids()
-    device_online = bool(device_att_cache.get('device_online', False))
+    device_online = bool(device_att_cache.get('is_online', False))
 
     ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
 
@@ -4670,6 +4864,8 @@ def _build_dashboard_summary():
             'pending_transfer_ids': pending_ids,
             'last_auto_check': device_att_cache.get('last_auto_check'),
             'last_success_time': device_att_cache.get('last_success_time'),
+            'last_cloud_push': device_att_cache.get('last_cloud_push'),
+            'last_github_sync': device_att_cache.get('last_github_sync'),
             'is_cloud_render': bool(os.environ.get('RENDER'))
         },
         'workforce': {
@@ -4746,51 +4942,8 @@ def api_dashboard_summary():
 @app.route('/api/publish-to-online', methods=['POST'])
 def api_publish_to_online():
     """Localhost-only 1-click button to sync local personal_files.db to GitHub so Render updates automatically."""
-    if os.environ.get('RENDER'):
-        return jsonify({'success': False, 'message': 'এই বাটনটি শুধুমাত্র অফিসের লোকাল পিসি (127.0.0.1:5050) থেকে কাজ করে।'}), 400
-    import subprocess
-    repo_dir = os.path.dirname(os.path.abspath(__file__))
-    env = os.environ.copy()
-    local_app = env.get('LOCALAPPDATA', '')
-    extra_paths = [
-        os.path.join(local_app, 'Programs', 'Git', 'cmd'),
-        os.path.join(local_app, 'Programs', 'gh', 'bin'),
-    ]
-    env['PATH'] = os.pathsep.join([p for p in extra_paths if p and os.path.isdir(p)] + [env.get('PATH', '')])
-    try:
-        # 1. Pull latest live punches from ZKTeco if online
-        try:
-            sync_punches_from_device(force=True)
-        except Exception:
-            pass
-
-        # 2. Stage personal_files.db
-        subprocess.run(['git', 'add', 'personal_files.db'], cwd=repo_dir, env=env, check=True, capture_output=True, text=True)
-
-        # 3. Check if staged diff exists
-        diff_res = subprocess.run(['git', 'diff', '--cached', '--quiet', 'personal_files.db'], cwd=repo_dir, env=env)
-        if diff_res.returncode != 0:
-            ts = bd_now().strftime('%Y-%m-%d %I:%M %p')
-            subprocess.run(
-                ['git', 'commit', '-m', f'chore: Sync latest HR database & punches ({ts})'],
-                cwd=repo_dir, env=env, check=True, capture_output=True, text=True
-            )
-
-        # 4. Push to GitHub main (triggers Render auto-deploy)
-        push_res = subprocess.run(
-            ['git', 'push', 'origin', 'main'],
-            cwd=repo_dir, env=env, capture_output=True, text=True, timeout=60
-        )
-        if push_res.returncode != 0:
-            err_txt = (push_res.stderr or push_res.stdout or 'Unknown git push error').strip()
-            return jsonify({'success': False, 'message': f'GitHub পুশ ব্যর্থ হয়েছে: {err_txt}'}), 500
-
-        return jsonify({
-            'success': True,
-            'message': 'সর্বশেষ ডাটাবেজ ও হাজিরা GitHub-এ সফলভাবে পুশ হয়েছে! ১-২ মিনিটের মধ্যে অনলাইন (fair-poly-hr-system.onrender.com) অটো-আপডেট হয়ে লোকালের সমান হয়ে যাবে।'
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'অনলাইন সিঙ্ক ব্যর্থ হয়েছে: {str(e)}'}), 500
+    ok, _, msg = _publish_db_to_github(sync_device_first=True)
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 500)
 
 def open_browser(port=5050):
     try:

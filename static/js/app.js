@@ -3302,6 +3302,16 @@ async function checkZKDevice() {
             statusMsg.style.color = data.device_online ? '#16a34a' : '#b45309';
         }
 
+        if (data.is_cloud_render) {
+            if (pill) {
+                pill.style.background = '#e0f2fe';
+                pill.style.color = '#0369a1';
+                pill.innerHTML = `<span>☁️</span><span>ক্লাউড লাইভ মোড (অফিস পিসি থেকে অটো-সিঙ্ক)</span>`;
+            }
+            alert(`${data.message}\n\nস্থায়ী ডাটাবেজ: ${(data.total_saved_punches || 0).toLocaleString()}টি পাঞ্চ (${data.total_saved_days || 0} দিন)\nসর্বশেষ পাঞ্চ: ${data.latest_punch || 'নেই'}`);
+            return;
+        }
+
         const devDetails = data.device_online
             ? `\nডিভাইস মডেল: ${data.device_name || 'ZKTeco'}\nমেশিনে পাঞ্চ রেকর্ড: ${(data.device_records || 0).toLocaleString()}টি (ইউজার: ${data.device_users || 0} জন)`
             : '';
@@ -4712,17 +4722,27 @@ function renderDashboard(data) {
     const devPill = document.getElementById('dashDevicePill');
     const ipPort = `${meta.device_ip || '192.168.0.201'}:${meta.device_port || 4370}`;
     if (devPill) {
-        devPill.className = `dash-pill ${meta.device_online ? 'online' : 'offline'}`;
-        devPill.innerText = meta.device_online
-            ? `🟢 ZKTeco অনলাইন (${ipPort})`
-            : `🟡 ZKTeco স্ট্যান্ডবাই (${ipPort})`;
+        if (meta.is_cloud_render) {
+            devPill.className = 'dash-pill online';
+            devPill.innerText = '☁️ ক্লাউড লাইভ মোড (অফিস পিসি থেকে অটো-সিঙ্ক)';
+        } else {
+            devPill.className = `dash-pill ${meta.device_online ? 'online' : 'offline'}`;
+            const cloudInfo = meta.last_cloud_push ? ` | ☁️ অটো-অনলাইন: ${meta.last_cloud_push}` : ' | ☁️ অটো-অনলাইন চালু';
+            devPill.innerText = (meta.device_online
+                ? `🟢 ZKTeco অনলাইন (${ipPort})`
+                : `🟡 ZKTeco স্ট্যান্ডবাই (${ipPort})`) + cloudInfo;
+        }
     }
 
     const topLanPill = document.getElementById('topDailyDevicePill');
     if (topLanPill) {
-        topLanPill.innerText = meta.device_online
-            ? `🟢 লাইভ LAN (${meta.device_ip || ''})`
-            : `🟡 LAN (${meta.device_ip || ''})`;
+        if (meta.is_cloud_render) {
+            topLanPill.innerText = '☁️ ক্লাউড অটো-সিঙ্ক';
+        } else {
+            topLanPill.innerText = meta.device_online
+                ? `🟢 লাইভ LAN (${meta.device_ip || ''})`
+                : `🟡 LAN (${meta.device_ip || ''})`;
+        }
     }
 
     const lpPill = document.getElementById('dashLatestPunchPill');
