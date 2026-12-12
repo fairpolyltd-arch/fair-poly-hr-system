@@ -7,8 +7,14 @@ import io
 import json
 import re
 import calendar
-from datetime import datetime, date, timedelta, time as datetime_time
+from datetime import datetime, date, timedelta, timezone, time as datetime_time
 from flask import Flask, render_template, request, jsonify, send_file
+
+BD_TZ = timezone(timedelta(hours=6))
+
+def bd_now():
+    """Always return Bangladesh local time (UTC+6) as naive datetime (fixes UTC offset on Render)."""
+    return datetime.now(BD_TZ).replace(tzinfo=None)
 
 app = Flask(__name__)
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
@@ -2539,7 +2545,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
         leave_dates = {}
     no_ot = is_ho or is_exempt_from_ot(section, designation, card)
     MIN_OUT_GAP_SEC = 1800  # 30 mins minimum gap to ignore accidental gate double-punches
-    now_dt = datetime.now()
+    now_dt = bd_now()
     is_today = (cur_date == now_dt.date())
     is_friday = (cur_date.weekday() == 4)
     next_date = cur_date + timedelta(days=1)
@@ -2931,7 +2937,7 @@ def get_daily_attendance():
     # Merge available dates
     combined_dates = sorted(list(set(bio_dates) | set(device_dates) | set(db_dates)), reverse=True)
 
-    today_str = datetime.now().strftime('%Y-%m-%d')
+    today_str = bd_now().strftime('%Y-%m-%d')
     latest_db_date = combined_dates[0] if combined_dates else today_str
 
     if not date_str:
@@ -4249,7 +4255,7 @@ def api_export_monthly_ot_subtotal_excel():
 # =====================================================================
 
 def _build_dashboard_summary():
-    now_dt = datetime.now()
+    now_dt = bd_now()
     today_d = now_dt.date()
     today_str = today_d.strftime('%Y-%m-%d')
     weekday_bn = ['সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার', 'রবিবার']
@@ -4663,7 +4669,8 @@ def _build_dashboard_summary():
             'total_saved_days': total_saved_days,
             'pending_transfer_ids': pending_ids,
             'last_auto_check': device_att_cache.get('last_auto_check'),
-            'last_success_time': device_att_cache.get('last_success_time')
+            'last_success_time': device_att_cache.get('last_success_time'),
+            'is_cloud_render': bool(os.environ.get('RENDER'))
         },
         'workforce': {
             'total_employees': total_emps,
@@ -4734,6 +4741,56 @@ def api_dashboard_summary():
     except Exception as e:
         print("Dashboard summary error:", e)
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/publish-to-online', methods=['POST'])
+def api_publish_to_online():
+    """Localhost-only 1-click button to sync local personal_files.db to GitHub so Render updates automatically."""
+    if os.environ.get('RENDER'):
+        return jsonify({'success': False, 'message': 'এই বাটনটি শুধুমাত্র অফিসের লোকাল পিসি (127.0.0.1:5050) থেকে কাজ করে।'}), 400
+    import subprocess
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+    env = os.environ.copy()
+    local_app = env.get('LOCALAPPDATA', '')
+    extra_paths = [
+        os.path.join(local_app, 'Programs', 'Git', 'cmd'),
+        os.path.join(local_app, 'Programs', 'gh', 'bin'),
+    ]
+    env['PATH'] = os.pathsep.join([p for p in extra_paths if p and os.path.isdir(p)] + [env.get('PATH', '')])
+    try:
+        # 1. Pull latest live punches from ZKTeco if online
+        try:
+            sync_punches_from_device(force=True)
+        except Exception:
+            pass
+
+        # 2. Stage personal_files.db
+        subprocess.run(['git', 'add', 'personal_files.db'], cwd=repo_dir, env=env, check=True, capture_output=True, text=True)
+
+        # 3. Check if staged diff exists
+        diff_res = subprocess.run(['git', 'diff', '--cached', '--quiet', 'personal_files.db'], cwd=repo_dir, env=env)
+        if diff_res.returncode != 0:
+            ts = bd_now().strftime('%Y-%m-%d %I:%M %p')
+            subprocess.run(
+                ['git', 'commit', '-m', f'chore: Sync latest HR database & punches ({ts})'],
+                cwd=repo_dir, env=env, check=True, capture_output=True, text=True
+            )
+
+        # 4. Push to GitHub main (triggers Render auto-deploy)
+        push_res = subprocess.run(
+            ['git', 'push', 'origin', 'main'],
+            cwd=repo_dir, env=env, capture_output=True, text=True, timeout=60
+        )
+        if push_res.returncode != 0:
+            err_txt = (push_res.stderr or push_res.stdout or 'Unknown git push error').strip()
+            return jsonify({'success': False, 'message': f'GitHub পুশ ব্যর্থ হয়েছে: {err_txt}'}), 500
+
+        return jsonify({
+            'success': True,
+            'message': 'সর্বশেষ ডাটাবেজ ও হাজিরা GitHub-এ সফলভাবে পুশ হয়েছে! ১-২ মিনিটের মধ্যে অনলাইন (fair-poly-hr-system.onrender.com) অটো-আপডেট হয়ে লোকালের সমান হয়ে যাবে।'
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'অনলাইন সিঙ্ক ব্যর্থ হয়েছে: {str(e)}'}), 500
 
 def open_browser(port=5050):
     try:

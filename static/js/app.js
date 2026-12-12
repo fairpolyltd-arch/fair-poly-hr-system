@@ -4730,6 +4730,11 @@ function renderDashboard(data) {
         lpPill.innerText = `🕒 সর্বশেষ পাঞ্চ: ${meta.latest_punch || 'নেই'} (${(meta.total_saved_punches || 0).toLocaleString()} টি সেভ)`;
     }
 
+    const pubBtn = document.getElementById('btnDashPublishOnline');
+    if (pubBtn) {
+        pubBtn.style.display = meta.is_cloud_render ? 'none' : 'inline-flex';
+    }
+
     // 2. KPI Cards
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.innerText = txt; };
     const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
@@ -5111,6 +5116,28 @@ async function dashSyncNow() {
         alert(data.success ? `✅ ${data.message}` : `⚠️ ${data.message}`);
     } catch (e) {
         alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+    loadDashboard(true);
+}
+
+async function dashPublishToOnline() {
+    const btn = document.getElementById('btnDashPublishOnline');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '⏳ অনলাইনে যাচ্ছে...';
+    }
+    try {
+        const res = await fetch('/api/publish-to-online', { method: 'POST' });
+        const data = await res.json();
+        alert(data.success ? `✅ ${data.message}` : `⚠️ ${data.message}`);
+    } catch (e) {
+        alert('❌ অনলাইন আপডেট করতে সমস্যা হয়েছে।');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+        }
     }
     loadDashboard(true);
 }
