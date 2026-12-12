@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261212c">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261212e">
 </head>
 <body>
 
@@ -2334,9 +2334,108 @@
                                     <input type="text" id="laRejectReasonInput" placeholder="খালি রাখতে পারেন" oninput="syncLeaveAppPreview()" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:5px; width:100%; font-size:12.5px;">
                                 </div>
                             </div>
-                            <div style="display:flex; gap:6px;">
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                                <button type="button" id="btnLaDirectEdit" class="btn btn-sm" onclick="toggleLeaveAppDirectEdit()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#2563eb; color:white; border:none; border-radius:5px; cursor:pointer;" title="সরাসরি ফরমের যেকোনো লেখার ওপর ক্লিক করে এডিট করুন">✏️ সরাসরি ফরম এডিট</button>
+                                <button type="button" id="btnLaCustomizer" class="btn btn-sm" onclick="toggleLeaveAppCustomizer()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#0f766e; color:white; border:none; border-radius:5px; cursor:pointer;" title="ফরমের হেডিং, ঠিকানা, ছুটির হিসাব, নোট ও স্বাক্ষর কাস্টমাইজ করুন">⚙️ ফরম মডিফাই প্যানেল</button>
+                                <button type="button" class="btn btn-sm" onclick="saveLeaveAppToEmployee()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#16a34a; color:white; border:none; border-radius:5px; cursor:pointer;" title="এই ছুটি কর্মীর HR ফাইল ও হাজিরা রেকর্ডে সেভ করুন">💾 ছুটি রেকর্ডে সেভ</button>
                                 <button type="button" class="btn btn-sm btn-secondary" onclick="clearLeaveAppCustomFields()" style="padding:6px 10px; font-size:12px;">🔄 খালি ফরম</button>
                                 <button type="button" class="btn btn-sm btn-print" onclick="window.print()" style="padding:6px 14px; font-weight:600;">🖨️ প্রিন্ট</button>
+                            </div>
+                        </div>
+
+                        <!-- DIRECT EDIT BANNER (SHOWN ONLY WHEN DIRECT EDIT IS ON) -->
+                        <div id="laDirectEditBanner" style="display:none; margin-top:10px; padding:8px 12px; background:#eff6ff; border:1px solid #93c5fd; border-radius:6px; font-size:12px; color:#1e40af; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                            <span>✏️ <strong>সরাসরি এডিট মোড চালু আছে:</strong> নিচের ছুটির ফরমের যেকোনো লেখা, শিরোনাম, ছুটির সংখ্যা, নোট বা স্বাক্ষরের ওপর ক্লিক করে সরাসরি পরিবর্তন করুন। (প্রিন্টে নীল বর্ডার আসবে না)</span>
+                            <div style="display:flex; gap:6px;">
+                                <button type="button" class="btn btn-sm" onclick="saveLeaveFormTemplate()" style="background:#16a34a; color:white; border:none; padding:4px 10px; font-size:11.5px; font-weight:700; border-radius:4px; cursor:pointer;">💾 পরিবর্তন স্থায়ীভাবে সেভ</button>
+                                <button type="button" class="btn btn-sm" onclick="toggleLeaveAppDirectEdit()" style="background:#475569; color:white; border:none; padding:4px 10px; font-size:11.5px; font-weight:700; border-radius:4px; cursor:pointer;">✓ এডিট শেষ</button>
+                            </div>
+                        </div>
+
+                        <!-- COLLAPSIBLE LEAVE FORM CUSTOMIZER PANEL -->
+                        <div id="laCustomizerPanel" style="display:none; margin-top:12px; padding-top:12px; border-top:1.5px dashed #94a3b8;">
+                            <!-- Section A: Per-Print Employee & Leave Balance Override -->
+                            <div class="la-cust-section">
+                                <h4 class="la-cust-title">👤 ১. কর্মীর তথ্য ও ছুটির হিসাব কাস্টম ওভাররাইড (এই ফরমের জন্য)</h4>
+                                <div class="la-customizer-grid">
+                                    <div><label class="la-cust-lbl">আবেদনকারীর নামঃ</label><input type="text" id="laOvName" class="la-cust-input" placeholder="অটো কর্মী নাম" oninput="syncLeaveAppPreview()"></div>
+                                    <div><label class="la-cust-lbl">কার্ড নাম্বারঃ</label><input type="text" id="laOvId" class="la-cust-input" placeholder="অটো আইডি" oninput="syncLeaveAppPreview()"></div>
+                                    <div><label class="la-cust-lbl">পদবীঃ</label><input type="text" id="laOvDesig" class="la-cust-input" placeholder="অটো পদবী" oninput="syncLeaveAppPreview()"></div>
+                                    <div><label class="la-cust-lbl">সেকশন/বিভাগঃ</label><input type="text" id="laOvSec" class="la-cust-input" placeholder="অটো সেকশন" oninput="syncLeaveAppPreview()"></div>
+                                    <div><label class="la-cust-lbl">যোগদানের তারিখঃ</label><input type="text" id="laOvJoin" class="la-cust-input" placeholder="অটো যোগদান" oninput="syncLeaveAppPreview()"></div>
+                                </div>
+                                <div class="la-customizer-grid" style="margin-top:10px; padding-top:8px; border-top:1px solid #f1f5f9;">
+                                    <div>
+                                        <label class="la-cust-lbl">নৈমিত্তিক (CL) — মোট / ভোগকৃতঃ</label>
+                                        <div style="display:flex; gap:6px;">
+                                            <input type="number" id="laQuotaCl" class="la-cust-input" value="10" min="0" oninput="syncLeaveAppPreview()" title="মোট নৈমিত্তিক ছুটি">
+                                            <input type="number" id="laTakenCl" class="la-cust-input" placeholder="অটো" min="0" oninput="syncLeaveAppPreview()" title="ভোগকৃত নৈমিত্তিক ছুটি">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="la-cust-lbl">অসুস্থতা (SL) — মোট / ভোগকৃতঃ</label>
+                                        <div style="display:flex; gap:6px;">
+                                            <input type="number" id="laQuotaSl" class="la-cust-input" value="14" min="0" oninput="syncLeaveAppPreview()" title="মোট অসুস্থতা ছুটি">
+                                            <input type="number" id="laTakenSl" class="la-cust-input" placeholder="অটো" min="0" oninput="syncLeaveAppPreview()" title="ভোগকৃত অসুস্থতা ছুটি">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="la-cust-lbl">অর্জিত (EL) — মোট / ভোগকৃতঃ</label>
+                                        <div style="display:flex; gap:6px;">
+                                            <input type="number" id="laQuotaEl" class="la-cust-input" value="18" min="0" oninput="syncLeaveAppPreview()" title="মোট অর্জিত ছুটি">
+                                            <input type="number" id="laTakenEl" class="la-cust-input" placeholder="অটো" min="0" oninput="syncLeaveAppPreview()" title="ভোগকৃত অর্জিত ছুটি">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Section B: Permanent Template Text & Signature Customization -->
+                            <div class="la-cust-section">
+                                <h4 class="la-cust-title">📝 ২. ফরমের হেডিং, ঠিকানা, নোট ও স্বাক্ষর মডিফাই (স্থায়ী টেমপ্লেট)</h4>
+                                <div class="la-customizer-grid">
+                                    <div><label class="la-cust-lbl">কোম্পানির নামঃ</label><input type="text" id="laTplCompany" class="la-cust-input" value="ফেয়ার পলি লিঃ" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div style="grid-column:span 2;"><label class="la-cust-lbl">কোম্পানির ঠিকানাঃ</label><input type="text" id="laTplAddress" class="la-cust-input" value="কান্দী বোলিয়ারপুর, টানারী রোড, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">মূল ফরম শিরোনামঃ</label><input type="text" id="laTplTitle" class="la-cust-input" value="ছুটির আবেদন" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">অফিস অংশের শিরোনামঃ</label><input type="text" id="laTplOfficeHead" class="la-cust-input" value="অফিস কর্তৃক পূরণীয়" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">ছাড়পত্রের শিরোনামঃ</label><input type="text" id="laTplPassTitle" class="la-cust-input" value="ছুটির ছাড়পত্র (অফিস কপি / কর্মী কপি)" oninput="applyLeaveFormTemplateToDom()"></div>
+                                </div>
+                                <div class="la-customizer-grid" style="margin-top:8px;">
+                                    <div style="grid-column:span 2;"><label class="la-cust-lbl">আবেদনকারীর অঙ্গীকারনামাঃ</label><input type="text" id="laTplDeclaration" class="la-cust-input" value="অনাকাঙ্ক্ষিত কোন ঘটনা উৎপত্তি না হলে আমি মঞ্জুরকৃত ছুটি বর্ধিত করার জন্য পুনরায় আবেদন করব না।" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div style="grid-column:span 2;"><label class="la-cust-lbl">দ্রষ্টব্য ১ (আবেদন অংশ)::</label><input type="text" id="laTplNote1" class="la-cust-input" value="“অসুস্থতাজনিত” ২ দিনের বেশি ছুটির ক্ষেত্রে চিকিৎসা পত্রের ফটোকপি সংযুক্ত করতে হবে।" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div style="grid-column:span 2;"><label class="la-cust-lbl">দ্রষ্টব্য ২ (ছাড়পত্র অংশ):</label><input type="text" id="laTplNote2" class="la-cust-input" value="ছুটির ছাড়পত্র ব্যতিরেকে আবেদনকারীকে কার্যালয় ত্যাগ না করার জন্য জানানো যাচ্ছে।" oninput="applyLeaveFormTemplateToDom()"></div>
+                                </div>
+                                <div class="la-customizer-grid" style="margin-top:8px;">
+                                    <div><label class="la-cust-lbl">HR স্বাক্ষর পদবীঃ</label><input type="text" id="laTplSigHr" class="la-cust-input" value="এইচ আর এন্ড কমপ্লায়েন্স স্বাক্ষর" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">সুপারিশকারী লেবেলঃ</label><input type="text" id="laTplSigRec" class="la-cust-input" value="সুপারিশকারীঃ" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">বিভাগীয় প্রধান লেবেলঃ</label><input type="text" id="laTplSigDept" class="la-cust-input" value="বিভাগীয় প্রধানঃ" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">অনুমোদনকারী লেবেলঃ</label><input type="text" id="laTplSigApprove" class="la-cust-input" value="অনুমোদনকারীঃ" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div><label class="la-cust-lbl">ছাড়পত্র অনুমোদনকারীঃ</label><input type="text" id="laTplPassApprove" class="la-cust-input" value="এইচ আর এন্ড কমপ্লায়েন্স / অনুমোদনকারী" oninput="applyLeaveFormTemplateToDom()"></div>
+                                    <div>
+                                        <label class="la-cust-lbl">ফন্ট সাইজ ও লেআউটঃ</label>
+                                        <div style="display:flex; gap:8px; align-items:center;">
+                                            <select id="laTplFontSize" class="la-cust-input" style="width:95px;" onchange="applyLeaveFormTemplateToDom()">
+                                                <option value="11.5">ছোট (11.5px)</option>
+                                                <option value="12.5">মাঝারি (12.5px)</option>
+                                                <option value="13" selected>ডিফল্ট (13px)</option>
+                                                <option value="14">বড় (14px)</option>
+                                                <option value="15">আরও বড় (15px)</option>
+                                            </select>
+                                            <label style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; color:#334155; cursor:pointer; white-space:nowrap;">
+                                                <input type="checkbox" id="laTplShowPass" checked onchange="applyLeaveFormTemplateToDom()">
+                                                ✂️ ছাড়পত্র দেখান
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Save / Reset Actions -->
+                            <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center;">
+                                <span style="font-size:11.5px; color:#475569;">💡 “কাস্টম টেমপ্লেট সেভ” করলে এই ফরমের সব হেডিং, কোটা, নোট ও স্বাক্ষর স্থায়ীভাবে সংরক্ষিত থাকবে।</span>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="button" class="btn btn-sm" onclick="saveLeaveFormTemplate()" style="background:#16a34a; color:white; border:none; padding:7px 14px; font-size:12px; font-weight:700; border-radius:6px; cursor:pointer;">💾 কাস্টম টেমপ্লেট স্থায়ীভাবে সেভ করুন</button>
+                                    <button type="button" class="btn btn-sm btn-secondary" onclick="resetLeaveFormTemplate()" style="padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer;">↩️ ডিফল্ট রিসেট</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -2347,89 +2446,89 @@
                         <div class="la-header">
                             <img class="doc-logo-img printLogoImg" src="/static/img/default_logo.png" alt="Logo" style="width:46px; height:46px;">
                             <div class="la-header-center">
-                                <h2 class="printFactoryNameBn" style="margin:0; font-size:20px; line-height:1.2;">ফেয়ার পলি লিঃ</h2>
-                                <p style="margin:2px 0 0 0; font-size:12px;">কান্দী বোলিয়ারপুর, টানারী রোড, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
-                                <div class="la-doc-title">ছুটির আবেদন</div>
+                                <h2 id="laCompanyNameView" data-la-editable="company_name" class="printFactoryNameBn" style="margin:0; font-size:20px; line-height:1.2;">ফেয়ার পলি লিঃ</h2>
+                                <p id="laAddressView" data-la-editable="company_address" style="margin:2px 0 0 0; font-size:12px;">কান্দী বোলিয়ারপুর, টানারী রোড, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                                <div id="laDocTitleView" data-la-editable="doc_title" class="la-doc-title">ছুটির আবেদন</div>
                             </div>
                             <div class="la-date-corner">
-                                <strong>তারিখঃ</strong> <span id="laDateText" class="la-dotted-val" style="min-width:82px;"></span>
+                                <strong>তারিখঃ</strong> <span id="laDateText" data-la-editable="app_date" class="la-dotted-val" style="min-width:82px;"></span>
                             </div>
                         </div>
 
                         <!-- UPPER SECTION: 2 COLUMNS (APPLICANT LEFT, OFFICE USE RIGHT) -->
                         <div class="la-upper-grid">
                             <!-- LEFT: APPLICANT DETAILS -->
-                            <div class="la-left-col">
+                            <div class="la-left-col" id="laLeftCol">
                                 <div class="la-field-row">
-                                    <span class="la-lbl">১। আবেদনকারীর নামঃ</span>
-                                    <span class="la-line"><strong class="d-name-bn"></strong></span>
+                                    <span class="la-lbl" data-la-editable="lbl_1">১। আবেদনকারীর নামঃ</span>
+                                    <span class="la-line"><strong id="laEmpNameView" data-la-editable="emp_name" class="d-name-bn"></strong></span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">২। কার্ড নাম্বারঃ</span>
-                                    <span class="la-line"><strong class="d-id-bn"></strong></span>
+                                    <span class="la-lbl" data-la-editable="lbl_2">২। কার্ড নাম্বারঃ</span>
+                                    <span class="la-line"><strong id="laEmpIdView" data-la-editable="emp_id" class="d-id-bn"></strong></span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৩। পদবীঃ</span>
-                                    <span class="la-line"><span class="d-designation-bn"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_3">৩। পদবীঃ</span>
+                                    <span class="la-line"><span id="laEmpDesigView" data-la-editable="emp_desig" class="d-designation-bn"></span></span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৪। সেকশন/বিভাগঃ</span>
-                                    <span class="la-line"><span class="d-section-bn"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_4">৪। সেকশন/বিভাগঃ</span>
+                                    <span class="la-line"><span id="laEmpSecView" data-la-editable="emp_sec" class="d-section-bn"></span></span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৫। যোগদানের তারিখঃ</span>
-                                    <span class="la-line"><span class="d-joining-bn"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_5">৫। যোগদানের তারিখঃ</span>
+                                    <span class="la-line"><span id="laEmpJoinView" data-la-editable="emp_join" class="d-joining-bn"></span></span>
                                 </div>
                                 <div class="la-field-row" style="margin-top:6px;">
-                                    <span class="la-lbl">৬। ছুটির ধরনঃ</span>
+                                    <span class="la-lbl" data-la-editable="lbl_6">৬। ছুটির ধরনঃ</span>
                                     <span class="la-type-group">
-                                        <span class="la-type-chip" data-la-type="CL">(নৈমিত্তিক)</span>
-                                        <span class="la-type-chip" data-la-type="SL">(অসুস্থতা)</span>
-                                        <span class="la-type-chip" data-la-type="EL">(অর্জিত)</span>
-                                        <span class="la-type-chip" data-la-type="ML">(মাতৃত্বকালীন)</span>
+                                        <span class="la-type-chip" data-la-type="CL" onclick="onLeaveTypeChipClick('CL')" title="ক্লিক করে নির্বাচন করুন">(নৈমিত্তিক)</span>
+                                        <span class="la-type-chip" data-la-type="SL" onclick="onLeaveTypeChipClick('SL')" title="ক্লিক করে নির্বাচন করুন">(অসুস্থতা)</span>
+                                        <span class="la-type-chip" data-la-type="EL" onclick="onLeaveTypeChipClick('EL')" title="ক্লিক করে নির্বাচন করুন">(অর্জিত)</span>
+                                        <span class="la-type-chip" data-la-type="ML" onclick="onLeaveTypeChipClick('ML')" title="ক্লিক করে নির্বাচন করুন">(মাতৃত্বকালীন)</span>
                                     </span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৭। ছুটির তারিখঃ</span>
+                                    <span class="la-lbl" data-la-editable="lbl_7">৭। ছুটির তারিখঃ</span>
                                     <span class="la-inline-range">
-                                        <span id="laFromText" class="la-dotted-val" style="min-width:86px;"></span>
+                                        <span id="laFromText" data-la-editable="from_date" class="la-dotted-val" style="min-width:86px;"></span>
                                         <span>থেকে</span>
-                                        <span id="laToText" class="la-dotted-val" style="min-width:86px;"></span>
+                                        <span id="laToText" data-la-editable="to_date" class="la-dotted-val" style="min-width:86px;"></span>
                                         <span>ইং</span>
                                     </span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৮। ছুটির কারণঃ</span>
-                                    <span class="la-line"><span id="laReasonText"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_8">৮। ছুটির কারণঃ</span>
+                                    <span class="la-line"><span id="laReasonText" data-la-editable="reason"></span></span>
                                 </div>
                                 <div class="la-field-row">
-                                    <span class="la-lbl">৯। ছুটিকালীন ঠিকানাঃ</span>
-                                    <span class="la-line"><span id="laAddressText"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_9">৯। ছুটিকালীন ঠিকানাঃ</span>
+                                    <span class="la-line"><span id="laAddressText" data-la-editable="leave_addr"></span></span>
                                 </div>
 
-                                <p class="la-declaration">
+                                <p id="laDeclarationView" data-la-editable="declaration" class="la-declaration">
                                     অনাকাঙ্ক্ষিত কোন ঘটনা উৎপত্তি না হলে আমি মঞ্জুরকৃত ছুটি বর্ধিত করার জন্য পুনরায় আবেদন করব না।
                                 </p>
 
                                 <div class="la-applicant-sig">
                                     <div class="la-sig-box">
                                         <div class="la-sig-dots">....................................</div>
-                                        <div>আবেদনকারীর স্বাক্ষর</div>
+                                        <div id="laSigApplicantView" data-la-editable="sig_applicant">আবেদনকারীর স্বাক্ষর</div>
                                     </div>
                                 </div>
 
                                 <div class="la-note-box">
-                                    <strong>দ্রষ্টব্যঃ</strong> &ldquo;অসুস্থতাজনিত&rdquo; ২ দিনের বেশি ছুটির ক্ষেত্রে চিকিৎসা পত্রের ফটোকপি সংযুক্ত করতে হবে।
+                                    <strong>দ্রষ্টব্যঃ</strong> <span id="laNote1View" data-la-editable="note_1">&ldquo;অসুস্থতাজনিত&rdquo; ২ দিনের বেশি ছুটির ক্ষেত্রে চিকিৎসা পত্রের ফটোকপি সংযুক্ত করতে হবে।</span>
                                 </div>
                             </div>
 
                             <!-- RIGHT: OFFICE USE ONLY -->
                             <div class="la-right-col">
-                                <div class="la-office-heading">অফিস কর্তৃক পূরণীয়</div>
+                                <div id="laOfficeHeadView" data-la-editable="office_head" class="la-office-heading">অফিস কর্তৃক পূরণীয়</div>
                                 <table class="la-office-table">
                                     <thead>
                                         <tr>
-                                            <th colspan="4" class="la-table-banner">চলতি বছরের ছুটির হিসাব</th>
+                                            <th colspan="4" class="la-table-banner" data-la-editable="table_banner">চলতি বছরের ছুটির হিসাব</th>
                                         </tr>
                                         <tr>
                                             <th>ছুটির ধরন</th>
@@ -2441,32 +2540,32 @@
                                     <tbody>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">নৈমিত্তিক</td>
-                                            <td>১০</td>
-                                            <td><span class="d-leave-cl">০</span></td>
-                                            <td><span class="d-bal-cl">১০</span></td>
+                                            <td><span class="la-q-cl" data-la-editable="q_cl">১০</span></td>
+                                            <td><span class="d-leave-cl la-t-cl" data-la-editable="t_cl">০</span></td>
+                                            <td><span class="d-bal-cl la-b-cl" data-la-editable="b_cl">১০</span></td>
                                         </tr>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">অসুস্থতা</td>
-                                            <td>১৪</td>
-                                            <td><span class="d-leave-sl">০</span></td>
-                                            <td><span class="d-bal-sl">১৪</span></td>
+                                            <td><span class="la-q-sl" data-la-editable="q_sl">১৪</span></td>
+                                            <td><span class="d-leave-sl la-t-sl" data-la-editable="t_sl">০</span></td>
+                                            <td><span class="d-bal-sl la-b-sl" data-la-editable="b_sl">১৪</span></td>
                                         </tr>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">অর্জিত</td>
-                                            <td>১৮</td>
-                                            <td><span class="d-leave-el">০</span></td>
-                                            <td><span class="d-bal-el">১৮</span></td>
+                                            <td><span class="la-q-el" data-la-editable="q_el">১৮</span></td>
+                                            <td><span class="d-leave-el la-t-el" data-la-editable="t_el">০</span></td>
+                                            <td><span class="d-bal-el la-b-el" data-la-editable="b_el">১৮</span></td>
                                         </tr>
                                         <tr>
                                             <td colspan="4" class="la-office-sig-cell">
                                                 <div class="la-sig-gap">............................................</div>
-                                                <div>এইচ আর এন্ড কমপ্লায়েন্স স্বাক্ষর</div>
+                                                <div id="laSigHrView" data-la-editable="sig_hr">এইচ আর এন্ড কমপ্লায়েন্স স্বাক্ষর</div>
                                             </td>
                                         </tr>
                                         <tr>
                                             <td colspan="4" class="la-office-sig-cell" style="text-align:left;">
-                                                <div><strong>সুপারিশকারীঃ</strong> ...............................</div>
-                                                <div style="font-size:10.5px; line-height:1.35; margin:4px 0 12px 0;">
+                                                <div><strong id="laSigRecView" data-la-editable="sig_rec">সুপারিশকারীঃ</strong> ...............................</div>
+                                                <div id="laRecNoteView" data-la-editable="rec_note" style="font-size:10.5px; line-height:1.35; margin:4px 0 12px 0;">
                                                     আমি এ বিষয়ে নিশ্চিত করছি যে, সংশ্লিষ্ট ব্যক্তির ছুটিতে থাকাকালীন কাজ ব্যাহত হবে না।
                                                 </div>
                                                 <div style="text-align:center;">
@@ -2477,13 +2576,13 @@
                                         </tr>
                                         <tr>
                                             <td colspan="4" class="la-office-sig-cell">
-                                                <div style="text-align:left; margin-bottom:10px;"><strong>বিভাগীয় প্রধানঃ</strong> ............................</div>
+                                                <div style="text-align:left; margin-bottom:10px;"><strong id="laSigDeptView" data-la-editable="sig_dept">বিভাগীয় প্রধানঃ</strong> ............................</div>
                                                 <div>স্বাক্ষর ও তারিখ</div>
                                             </td>
                                         </tr>
                                         <tr>
                                             <td colspan="4" class="la-office-sig-cell">
-                                                <div style="text-align:left; margin-bottom:10px;"><strong>অনুমোদনকারীঃ</strong> ............................</div>
+                                                <div style="text-align:left; margin-bottom:10px;"><strong id="laSigApproveView" data-la-editable="sig_approve">অনুমোদনকারীঃ</strong> ............................</div>
                                                 <div>স্বাক্ষর ও তারিখ</div>
                                             </td>
                                         </tr>
@@ -2492,6 +2591,8 @@
                             </div>
                         </div>
 
+                        <!-- TEAR-OFF SEPARATOR & BOTTOM SECTION WRAPPER -->
+                        <div id="laTearOffSection">
                         <!-- TEAR-OFF SEPARATOR -->
                         <div class="la-tear-line">
                             <span>✂</span>
@@ -2500,39 +2601,39 @@
                         <!-- BOTTOM SECTION: ছুটির ছাড়পত্র (LEAVE PASS / SLIP) -->
                         <div class="la-bottom-grid">
                             <div class="la-bottom-left">
-                                <div class="la-pass-title">ছুটির ছাড়পত্র (অফিস কপি / কর্মী কপি)</div>
+                                <div id="laPassTitleView" data-la-editable="pass_title" class="la-pass-title">ছুটির ছাড়পত্র (অফিস কপি / কর্মী কপি)</div>
                                 <p class="la-pass-para">
-                                    নামঃ <strong class="d-name-bn la-dotted-val" style="min-width:140px;"></strong>
-                                    কার্ড নং <strong class="d-id-bn la-dotted-val" style="min-width:52px;"></strong> -কে
-                                    <span id="laPassFromText" class="la-dotted-val" style="min-width:82px;"></span>
-                                    থেকে <span id="laPassToText" class="la-dotted-val" style="min-width:82px;"></span>
-                                    তারিখ পর্যন্ত <strong id="laPassDaysText" class="la-dotted-val" style="min-width:40px;"></strong> দিন
+                                    নামঃ <strong id="laPassNameView" data-la-editable="pass_name" class="d-name-bn la-dotted-val" style="min-width:140px;"></strong>
+                                    কার্ড নং <strong id="laPassIdView" data-la-editable="pass_id" class="d-id-bn la-dotted-val" style="min-width:52px;"></strong> -কে
+                                    <span id="laPassFromText" data-la-editable="pass_from" class="la-dotted-val" style="min-width:82px;"></span>
+                                    থেকে <span id="laPassToText" data-la-editable="pass_to" class="la-dotted-val" style="min-width:82px;"></span>
+                                    তারিখ পর্যন্ত <strong id="laPassDaysText" data-la-editable="pass_days" class="la-dotted-val" style="min-width:40px;"></strong> দিন
                                     <span class="la-type-group" style="display:inline;">
-                                        <span class="la-type-chip" data-la-type="CL">(নৈমিত্তিক)</span>
-                                        <span class="la-type-chip" data-la-type="SL">(অসুস্থতা)</span>
-                                        <span class="la-type-chip" data-la-type="EL">(অর্জিত)</span>
-                                        <span class="la-type-chip" data-la-type="ML">(মাতৃত্বকালীন)</span>
+                                        <span class="la-type-chip" data-la-type="CL" onclick="onLeaveTypeChipClick('CL')">(নৈমিত্তিক)</span>
+                                        <span class="la-type-chip" data-la-type="SL" onclick="onLeaveTypeChipClick('SL')">(অসুস্থতা)</span>
+                                        <span class="la-type-chip" data-la-type="EL" onclick="onLeaveTypeChipClick('EL')">(অর্জিত)</span>
+                                        <span class="la-type-chip" data-la-type="ML" onclick="onLeaveTypeChipClick('ML')">(মাতৃত্বকালীন)</span>
                                     </span>
                                     ছুটি প্রদান করা হয়েছে।
                                 </p>
 
                                 <div class="la-field-row" style="margin-top:8px;">
-                                    <span class="la-lbl">ছুটি অনুমোদন না হওয়ার কারণঃ</span>
-                                    <span class="la-line"><span id="laRejectText"></span></span>
+                                    <span class="la-lbl" data-la-editable="lbl_reject">ছুটি অনুমোদন না হওয়ার কারণঃ</span>
+                                    <span class="la-line"><span id="laRejectText" data-la-editable="reject_reason"></span></span>
                                 </div>
 
                                 <div class="la-note-box" style="margin-top:8px;">
-                                    <strong>দ্রষ্টব্যঃ</strong> ছুটির ছাড়পত্র ব্যতিরেকে আবেদনকারীকে কার্যালয় ত্যাগ না করার জন্য জানানো যাচ্ছে।
+                                    <strong>দ্রষ্টব্যঃ</strong> <span id="laNote2View" data-la-editable="note_2">ছুটির ছাড়পত্র ব্যতিরেকে আবেদনকারীকে কার্যালয় ত্যাগ না করার জন্য জানানো যাচ্ছে।</span>
                                 </div>
 
                                 <div style="display:flex; justify-content:space-between; margin-top:26px; font-size:11.5px; text-align:center;">
                                     <div>
                                         <div>....................................</div>
-                                        <div>আবেদনকারীর স্বাক্ষর</div>
+                                        <div data-la-editable="pass_sig_applicant">আবেদনকারীর স্বাক্ষর</div>
                                     </div>
                                     <div>
                                         <div>............................................</div>
-                                        <div>এইচ আর এন্ড কমপ্লায়েন্স / অনুমোদনকারী</div>
+                                        <div id="laPassApproveView" data-la-editable="pass_sig_approve">এইচ আর এন্ড কমপ্লায়েন্স / অনুমোদনকারী</div>
                                     </div>
                                 </div>
                             </div>
@@ -2553,25 +2654,26 @@
                                     <tbody>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">নৈমিত্তিক</td>
-                                            <td>১০</td>
-                                            <td><span class="d-leave-cl">০</span></td>
-                                            <td><span class="d-bal-cl">১০</span></td>
+                                            <td><span class="la-q-cl">১০</span></td>
+                                            <td><span class="d-leave-cl la-t-cl">০</span></td>
+                                            <td><span class="d-bal-cl la-b-cl">১০</span></td>
                                         </tr>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">অসুস্থতা</td>
-                                            <td>১৪</td>
-                                            <td><span class="d-leave-sl">০</span></td>
-                                            <td><span class="d-bal-sl">১৪</span></td>
+                                            <td><span class="la-q-sl">১৪</span></td>
+                                            <td><span class="d-leave-sl la-t-sl">০</span></td>
+                                            <td><span class="d-bal-sl la-b-sl">১৪</span></td>
                                         </tr>
                                         <tr>
                                             <td style="text-align:left; padding-left:6px;">অর্জিত</td>
-                                            <td>১৮</td>
-                                            <td><span class="d-leave-el">০</span></td>
-                                            <td><span class="d-bal-el">১৮</span></td>
+                                            <td><span class="la-q-el">১৮</span></td>
+                                            <td><span class="d-leave-el la-t-el">০</span></td>
+                                            <td><span class="d-bal-el la-b-el">১৮</span></td>
                                         </tr>
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
                         </div>
                     </div>
                 </div>
@@ -3658,7 +3760,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261212d"></script>
+    <script src="/static/js/app.js?v=20261212e"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

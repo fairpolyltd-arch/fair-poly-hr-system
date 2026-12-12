@@ -1282,8 +1282,35 @@ function updateAllDocumentsFromForm() {
 
 // ---------------------------------------------------------------------
 // FORM 16: LEAVE APPLICATION & TEAR-OFF LEAVE PASS (ছুটির আবেদন পত্র)
+// + CUSTOM EDITOR, DIRECT ON-PAGE EDIT MODE & TEMPLATE SAVE
 // ---------------------------------------------------------------------
 let _lastLeaveAppEmpId = null;
+let _laDirectEditActive = false;
+let _laTemplateLoaded = false;
+
+const LA_DEFAULT_TEMPLATE = {
+    company_name: 'ফেয়ার পলি লিঃ',
+    company_address: 'কান্দী বোলিয়ারপুর, টানারী রোড, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।',
+    doc_title: 'ছুটির আবেদন',
+    office_head: 'অফিস কর্তৃক পূরণীয়',
+    pass_title: 'ছুটির ছাড়পত্র (অফিস কপি / কর্মী কপি)',
+    declaration: 'অনাকাঙ্ক্ষিত কোন ঘটনা উৎপত্তি না হলে আমি মঞ্জুরকৃত ছুটি বর্ধিত করার জন্য পুনরায় আবেদন করব না।',
+    note_1: '“অসুস্থতাজনিত” ২ দিনের বেশি ছুটির ক্ষেত্রে চিকিৎসা পত্রের ফটোকপি সংযুক্ত করতে হবে।',
+    note_2: 'ছুটির ছাড়পত্র ব্যতিরেকে আবেদনকারীকে কার্যালয় ত্যাগ না করার জন্য জানানো যাচ্ছে।',
+    sig_applicant: 'আবেদনকারীর স্বাক্ষর',
+    sig_hr: 'এইচ আর এন্ড কমপ্লায়েন্স স্বাক্ষর',
+    sig_rec: 'সুপারিশকারীঃ',
+    rec_note: 'আমি এ বিষয়ে নিশ্চিত করছি যে, সংশ্লিষ্ট ব্যক্তির ছুটিতে থাকাকালীন কাজ ব্যাহত হবে না।',
+    sig_dept: 'বিভাগীয় প্রধানঃ',
+    sig_approve: 'অনুমোদনকারীঃ',
+    pass_sig_approve: 'এইচ আর এন্ড কমপ্লায়েন্স / অনুমোদনকারী',
+    quota_cl: 10,
+    quota_sl: 14,
+    quota_el: 18,
+    font_size: '13',
+    show_pass: true,
+    custom_labels: {}
+};
 
 function _isoToBnDateSlash(isoStr) {
     if (!isoStr) return '';
@@ -1292,7 +1319,292 @@ function _isoToBnDateSlash(isoStr) {
     return `${toBnNum(m[3])}/${toBnNum(m[2])}/${toBnNum(m[1])}`;
 }
 
+async function loadLeaveFormTemplate() {
+    try {
+        const res = await fetch('/api/leave-form-template');
+        const data = await res.json();
+        if (data.success) {
+            _laTemplateLoaded = true;
+            const cfg = Object.assign({}, LA_DEFAULT_TEMPLATE, data.config || {});
+            _fillLeaveCustomizerInputs(cfg);
+            applyLeaveFormTemplateToDom(cfg.custom_labels || {});
+        }
+    } catch (e) {
+        console.error('Error loading leave form template:', e);
+    }
+}
+
+function _fillLeaveCustomizerInputs(cfg) {
+    const map = {
+        laTplCompany: cfg.company_name,
+        laTplAddress: cfg.company_address,
+        laTplTitle: cfg.doc_title,
+        laTplOfficeHead: cfg.office_head,
+        laTplPassTitle: cfg.pass_title,
+        laTplDeclaration: cfg.declaration,
+        laTplNote1: cfg.note_1,
+        laTplNote2: cfg.note_2,
+        laTplSigHr: cfg.sig_hr,
+        laTplSigRec: cfg.sig_rec,
+        laTplSigDept: cfg.sig_dept,
+        laTplSigApprove: cfg.sig_approve,
+        laTplPassApprove: cfg.pass_sig_approve,
+        laQuotaCl: cfg.quota_cl,
+        laQuotaSl: cfg.quota_sl,
+        laQuotaEl: cfg.quota_el,
+        laTplFontSize: String(cfg.font_size || '13')
+    };
+    Object.keys(map).forEach(id => {
+        const el = document.getElementById(id);
+        if (el && map[id] !== undefined && map[id] !== null) el.value = map[id];
+    });
+    const chkPass = document.getElementById('laTplShowPass');
+    if (chkPass) chkPass.checked = (cfg.show_pass !== false);
+}
+
+function applyLeaveFormTemplateToDom(extraLabels) {
+    const getV = (id, def) => {
+        const el = document.getElementById(id);
+        return (el && el.value !== undefined) ? el.value : def;
+    };
+    const setT = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && val !== undefined) el.textContent = val;
+    };
+
+    setT('laCompanyNameView', getV('laTplCompany', LA_DEFAULT_TEMPLATE.company_name));
+    setT('laAddressView', getV('laTplAddress', LA_DEFAULT_TEMPLATE.company_address));
+    setT('laDocTitleView', getV('laTplTitle', LA_DEFAULT_TEMPLATE.doc_title));
+    setT('laOfficeHeadView', getV('laTplOfficeHead', LA_DEFAULT_TEMPLATE.office_head));
+    setT('laPassTitleView', getV('laTplPassTitle', LA_DEFAULT_TEMPLATE.pass_title));
+    setT('laDeclarationView', getV('laTplDeclaration', LA_DEFAULT_TEMPLATE.declaration));
+    setT('laNote1View', getV('laTplNote1', LA_DEFAULT_TEMPLATE.note_1));
+    setT('laNote2View', getV('laTplNote2', LA_DEFAULT_TEMPLATE.note_2));
+    setT('laSigHrView', getV('laTplSigHr', LA_DEFAULT_TEMPLATE.sig_hr));
+    setT('laSigRecView', getV('laTplSigRec', LA_DEFAULT_TEMPLATE.sig_rec));
+    setT('laSigDeptView', getV('laTplSigDept', LA_DEFAULT_TEMPLATE.sig_dept));
+    setT('laSigApproveView', getV('laTplSigApprove', LA_DEFAULT_TEMPLATE.sig_approve));
+    setT('laPassApproveView', getV('laTplPassApprove', LA_DEFAULT_TEMPLATE.pass_sig_approve));
+
+    // Apply custom direct-edited labels (if any)
+    if (extraLabels && typeof extraLabels === 'object') {
+        Object.keys(extraLabels).forEach(k => {
+            const el = document.querySelector(`#doc-leave-application [data-la-editable="${k}"]`);
+            if (el && extraLabels[k]) el.textContent = extraLabels[k];
+        });
+    }
+
+    // Font size
+    const fs = parseFloat(getV('laTplFontSize', '13')) || 13;
+    const leftCol = document.getElementById('laLeftCol');
+    if (leftCol) leftCol.style.fontSize = `${fs}px`;
+
+    // Show / hide Tear-Off Leave Pass
+    const showPass = document.getElementById('laTplShowPass')?.checked !== false;
+    const tearWrap = document.getElementById('laTearOffSection');
+    if (tearWrap) tearWrap.style.display = showPass ? 'block' : 'none';
+
+    syncLeaveAppPreview();
+}
+
+function toggleLeaveAppCustomizer() {
+    const panel = document.getElementById('laCustomizerPanel');
+    const btn = document.getElementById('btnLaCustomizer');
+    if (!panel) return;
+    const open = (panel.style.display === 'none' || !panel.style.display);
+    panel.style.display = open ? 'block' : 'none';
+    if (btn) {
+        btn.style.background = open ? '#0f172a' : '#0f766e';
+        btn.innerHTML = open ? '✖️ প্যানেল বন্ধ করুন' : '⚙️ ফরম মডিফাই প্যানেল';
+    }
+}
+
+function toggleLeaveAppDirectEdit() {
+    const page = document.getElementById('doc-leave-application');
+    const banner = document.getElementById('laDirectEditBanner');
+    const btn = document.getElementById('btnLaDirectEdit');
+    if (!page) return;
+
+    _laDirectEditActive = !_laDirectEditActive;
+    page.classList.toggle('la-edit-mode', _laDirectEditActive);
+    page.querySelectorAll('[data-la-editable]').forEach(el => {
+        el.setAttribute('contenteditable', _laDirectEditActive ? 'true' : 'false');
+    });
+    if (banner) banner.style.display = _laDirectEditActive ? 'flex' : 'none';
+    if (btn) {
+        btn.style.background = _laDirectEditActive ? '#15803d' : '#2563eb';
+        btn.innerHTML = _laDirectEditActive ? '✓ সরাসরি এডিট চালু (বন্ধ করুন)' : '✏️ সরাসরি ফরম এডিট';
+    }
+
+    // Sync any direct edits back into customizer inputs when turning off edit mode
+    if (!_laDirectEditActive) {
+        _syncDirectEditsBackToInputs();
+    }
+}
+
+function _syncDirectEditsBackToInputs() {
+    const pairMap = {
+        laCompanyNameView: 'laTplCompany',
+        laAddressView: 'laTplAddress',
+        laDocTitleView: 'laTplTitle',
+        laOfficeHeadView: 'laTplOfficeHead',
+        laPassTitleView: 'laTplPassTitle',
+        laDeclarationView: 'laTplDeclaration',
+        laNote1View: 'laTplNote1',
+        laNote2View: 'laTplNote2',
+        laSigHrView: 'laTplSigHr',
+        laSigRecView: 'laTplSigRec',
+        laSigDeptView: 'laTplSigDept',
+        laSigApproveView: 'laTplSigApprove',
+        laPassApproveView: 'laTplPassApprove'
+    };
+    Object.keys(pairMap).forEach(viewId => {
+        const vEl = document.getElementById(viewId);
+        const iEl = document.getElementById(pairMap[viewId]);
+        if (vEl && iEl) iEl.value = (vEl.textContent || '').trim();
+    });
+}
+
+function onLeaveTypeChipClick(type) {
+    const sel = document.getElementById('laTypeSelect');
+    if (!sel) return;
+    sel.value = (sel.value === type) ? '' : type;
+    syncLeaveAppPreview();
+}
+
+async function saveLeaveFormTemplate() {
+    _syncDirectEditsBackToInputs();
+    const getV = (id, def) => {
+        const el = document.getElementById(id);
+        return (el && el.value !== undefined) ? el.value.trim() : def;
+    };
+
+    // Capture any custom direct-edited static labels on the page
+    const customLabels = {};
+    ['lbl_1', 'lbl_2', 'lbl_3', 'lbl_4', 'lbl_5', 'lbl_6', 'lbl_7', 'lbl_8', 'lbl_9', 'lbl_reject', 'table_banner', 'sig_applicant', 'rec_note', 'pass_sig_applicant'].forEach(key => {
+        const el = document.querySelector(`#doc-leave-application [data-la-editable="${key}"]`);
+        if (el) customLabels[key] = (el.textContent || '').trim();
+    });
+
+    const cfg = {
+        company_name: getV('laTplCompany', LA_DEFAULT_TEMPLATE.company_name),
+        company_address: getV('laTplAddress', LA_DEFAULT_TEMPLATE.company_address),
+        doc_title: getV('laTplTitle', LA_DEFAULT_TEMPLATE.doc_title),
+        office_head: getV('laTplOfficeHead', LA_DEFAULT_TEMPLATE.office_head),
+        pass_title: getV('laTplPassTitle', LA_DEFAULT_TEMPLATE.pass_title),
+        declaration: getV('laTplDeclaration', LA_DEFAULT_TEMPLATE.declaration),
+        note_1: getV('laTplNote1', LA_DEFAULT_TEMPLATE.note_1),
+        note_2: getV('laTplNote2', LA_DEFAULT_TEMPLATE.note_2),
+        sig_hr: getV('laTplSigHr', LA_DEFAULT_TEMPLATE.sig_hr),
+        sig_rec: getV('laTplSigRec', LA_DEFAULT_TEMPLATE.sig_rec),
+        sig_dept: getV('laTplSigDept', LA_DEFAULT_TEMPLATE.sig_dept),
+        sig_approve: getV('laTplSigApprove', LA_DEFAULT_TEMPLATE.sig_approve),
+        pass_sig_approve: getV('laTplPassApprove', LA_DEFAULT_TEMPLATE.pass_sig_approve),
+        quota_cl: parseInt(getV('laQuotaCl', '10'), 10) || 10,
+        quota_sl: parseInt(getV('laQuotaSl', '14'), 10) || 14,
+        quota_el: parseInt(getV('laQuotaEl', '18'), 10) || 18,
+        font_size: getV('laTplFontSize', '13'),
+        show_pass: document.getElementById('laTplShowPass')?.checked !== false,
+        custom_labels: customLabels
+    };
+
+    try {
+        const res = await fetch('/api/leave-form-template', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ config: cfg })
+        });
+        const data = await res.json();
+        alert(data.success ? `✅ ${data.message}` : `⚠️ সেভ করতে সমস্যা হয়েছে।`);
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function resetLeaveFormTemplate() {
+    if (!confirm('ছুটির ফরমটি কি আবার মূল ডিফল্ট ডিজাইনে ফিরিয়ে আনবেন?')) return;
+    try {
+        const res = await fetch('/api/leave-form-template', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reset: true })
+        });
+        const data = await res.json();
+        _fillLeaveCustomizerInputs(LA_DEFAULT_TEMPLATE);
+        // Restore default labels
+        const defLabels = {
+            lbl_1: '১। আবেদনকারীর নামঃ', lbl_2: '২। কার্ড নাম্বারঃ', lbl_3: '৩। পদবীঃ',
+            lbl_4: '৪। সেকশন/বিভাগঃ', lbl_5: '৫। যোগদানের তারিখঃ', lbl_6: '৬। ছুটির ধরনঃ',
+            lbl_7: '৭। ছুটির তারিখঃ', lbl_8: '৮। ছুটির কারণঃ', lbl_9: '৯। ছুটিকালীন ঠিকানাঃ',
+            lbl_reject: 'ছুটি অনুমোদন না হওয়ার কারণঃ', table_banner: 'চলতি বছরের ছুটির হিসাব',
+            sig_applicant: 'আবেদনকারীর স্বাক্ষর', pass_sig_applicant: 'আবেদনকারীর স্বাক্ষর',
+            rec_note: LA_DEFAULT_TEMPLATE.rec_note
+        };
+        applyLeaveFormTemplateToDom(defLabels);
+        ['laOvName', 'laOvId', 'laOvDesig', 'laOvSec', 'laOvJoin', 'laTakenCl', 'laTakenSl', 'laTakenEl'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        updateAllDocumentsFromForm();
+        alert(data.success ? `✅ ${data.message}` : '✅ ডিফল্ট রিসেট সম্পন্ন হয়েছে।');
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function saveLeaveAppToEmployee() {
+    const empId = (document.getElementById('emp_id_en')?.value || '').trim();
+    const leaveType = (document.getElementById('laTypeSelect')?.value || '').trim();
+    const fromDate = (document.getElementById('laFromDateInput')?.value || '').trim();
+    const toDate = (document.getElementById('laToDateInput')?.value || fromDate).trim();
+    const daysRaw = toEnNum(document.getElementById('laDaysInput')?.value || '');
+    const reason = (document.getElementById('laReasonInput')?.value || '').trim();
+
+    if (!empId) {
+        alert('⚠️ অনুগ্রহ করে আগে একজন কর্মী নির্বাচন করুন।');
+        return;
+    }
+    if (!leaveType || !fromDate) {
+        alert('⚠️ ছুটি সেভ করতে অনুগ্রহ করে "ছুটির ধরন (CL/SL/EL/ML)" এবং "ছুটির শুরু (From)" তারিখ দিন।');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/leave-form/save-to-employee', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                emp_id: empId,
+                leave_type: leaveType,
+                from_date: fromDate,
+                to_date: toDate,
+                days: parseInt(daysRaw, 10) || 0,
+                reason: reason
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            // Update local form inputs for CL/SL/EL so balance updates immediately
+            const clEl = document.getElementById('leave_cl_taken');
+            const slEl = document.getElementById('leave_sl_taken');
+            const elEl = document.getElementById('leave_el_taken');
+            if (clEl && data.leave_cl_taken !== undefined) clEl.value = data.leave_cl_taken;
+            if (slEl && data.leave_sl_taken !== undefined) slEl.value = data.leave_sl_taken;
+            if (elEl && data.leave_el_taken !== undefined) elEl.value = data.leave_el_taken;
+            updateAllDocumentsFromForm();
+            alert(data.message);
+        } else {
+            alert(`⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
 function updateLeaveApplicationForm() {
+    if (!_laTemplateLoaded) {
+        loadLeaveFormTemplate();
+    }
     const idEn = (document.getElementById('emp_id_en')?.value || '').trim();
     const appDateIn = document.getElementById('laAppDateInput');
     const addrIn = document.getElementById('laAddressInput');
@@ -1320,6 +1632,11 @@ function updateLeaveApplicationForm() {
         if (toIn) toIn.value = '';
         if (daysIn) daysIn.value = '';
         if (rejectIn) rejectIn.value = '';
+        // Clear per-employee overrides when switching employee
+        ['laOvName', 'laOvId', 'laOvDesig', 'laOvSec', 'laOvJoin', 'laTakenCl', 'laTakenSl', 'laTakenEl'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
     }
 
     syncLeaveAppPreview();
@@ -1343,7 +1660,8 @@ function onLeaveAppDateRangeChange() {
 }
 
 function clearLeaveAppCustomFields() {
-    ['laAppDateInput', 'laFromDateInput', 'laToDateInput', 'laDaysInput', 'laReasonInput', 'laAddressInput', 'laRejectReasonInput'].forEach(id => {
+    ['laAppDateInput', 'laFromDateInput', 'laToDateInput', 'laDaysInput', 'laReasonInput', 'laAddressInput', 'laRejectReasonInput',
+     'laOvName', 'laOvId', 'laOvDesig', 'laOvSec', 'laOvJoin', 'laTakenCl', 'laTakenSl', 'laTakenEl'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -1379,6 +1697,49 @@ function syncLeaveAppPreview() {
     setTxt('laPassToText', toBn);
     setTxt('laPassDaysText', daysVal ? toBnNum(daysVal) : '');
     setTxt('laRejectText', rejectVal);
+
+    // Optional employee info overrides (if typed in Customizer Panel)
+    const ovName = (document.getElementById('laOvName')?.value || '').trim();
+    const ovId = (document.getElementById('laOvId')?.value || '').trim();
+    const ovDesig = (document.getElementById('laOvDesig')?.value || '').trim();
+    const ovSec = (document.getElementById('laOvSec')?.value || '').trim();
+    const ovJoin = (document.getElementById('laOvJoin')?.value || '').trim();
+    if (ovName) { setTxt('laEmpNameView', ovName); setTxt('laPassNameView', ovName); }
+    if (ovId) { setTxt('laEmpIdView', ovId); setTxt('laPassIdView', ovId); }
+    if (ovDesig) setTxt('laEmpDesigView', ovDesig);
+    if (ovSec) setTxt('laEmpSecView', ovSec);
+    if (ovJoin) setTxt('laEmpJoinView', ovJoin);
+
+    // Leave Quota & Taken/Balance calculation (supports custom quota & custom taken override)
+    const qCl = parseInt(document.getElementById('laQuotaCl')?.value, 10);
+    const qSl = parseInt(document.getElementById('laQuotaSl')?.value, 10);
+    const qEl = parseInt(document.getElementById('laQuotaEl')?.value, 10);
+    const quotaCl = isNaN(qCl) ? 10 : qCl;
+    const quotaSl = isNaN(qSl) ? 14 : qSl;
+    const quotaEl = isNaN(qEl) ? 18 : qEl;
+
+    const rawTCl = document.getElementById('laTakenCl')?.value;
+    const rawTSl = document.getElementById('laTakenSl')?.value;
+    const rawTEl = document.getElementById('laTakenEl')?.value;
+    const takenCl = (rawTCl !== '' && rawTCl !== undefined && !isNaN(parseInt(rawTCl, 10)))
+        ? parseInt(rawTCl, 10)
+        : (parseInt(toEnNum(document.getElementById('leave_cl_taken')?.value || '0'), 10) || 0);
+    const takenSl = (rawTSl !== '' && rawTSl !== undefined && !isNaN(parseInt(rawTSl, 10)))
+        ? parseInt(rawTSl, 10)
+        : (parseInt(toEnNum(document.getElementById('leave_sl_taken')?.value || '0'), 10) || 0);
+    const takenEl = (rawTEl !== '' && rawTEl !== undefined && !isNaN(parseInt(rawTEl, 10)))
+        ? parseInt(rawTEl, 10)
+        : (parseInt(toEnNum(document.getElementById('leave_el_taken')?.value || '0'), 10) || 0);
+
+    document.querySelectorAll('#doc-leave-application .la-q-cl').forEach(el => { el.textContent = toBnNum(quotaCl); });
+    document.querySelectorAll('#doc-leave-application .la-q-sl').forEach(el => { el.textContent = toBnNum(quotaSl); });
+    document.querySelectorAll('#doc-leave-application .la-q-el').forEach(el => { el.textContent = toBnNum(quotaEl); });
+    document.querySelectorAll('#doc-leave-application .la-t-cl').forEach(el => { el.textContent = toBnNum(takenCl); });
+    document.querySelectorAll('#doc-leave-application .la-t-sl').forEach(el => { el.textContent = toBnNum(takenSl); });
+    document.querySelectorAll('#doc-leave-application .la-t-el').forEach(el => { el.textContent = toBnNum(takenEl); });
+    document.querySelectorAll('#doc-leave-application .la-b-cl').forEach(el => { el.textContent = toBnNum(Math.max(0, quotaCl - takenCl)); });
+    document.querySelectorAll('#doc-leave-application .la-b-sl').forEach(el => { el.textContent = toBnNum(Math.max(0, quotaSl - takenSl)); });
+    document.querySelectorAll('#doc-leave-application .la-b-el').forEach(el => { el.textContent = toBnNum(Math.max(0, quotaEl - takenEl)); });
 
     document.querySelectorAll('#doc-leave-application .la-type-chip').forEach(chip => {
         const t = chip.getAttribute('data-la-type');

@@ -4945,6 +4945,144 @@ def api_publish_to_online():
     ok, _, msg = _publish_db_to_github(sync_device_first=True)
     return jsonify({'success': ok, 'message': msg}), (200 if ok else 500)
 
+
+# =====================================================================
+# CUSTOM LEAVE FORM TEMPLATE CONFIG & EMPLOYEE LEAVE RECORD SAVE API
+# =====================================================================
+
+def _ensure_custom_templates_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS app_custom_templates (
+            template_key TEXT PRIMARY KEY,
+            config_json TEXT,
+            updated_at TEXT
+        )
+    """)
+
+@app.route('/api/leave-form-template', methods=['GET', 'POST'])
+def api_leave_form_template():
+    conn = get_db()
+    _ensure_custom_templates_table(conn)
+    if request.method == 'GET':
+        row = conn.execute(
+            "SELECT config_json, updated_at FROM app_custom_templates WHERE template_key = 'leave_form_16'"
+        ).fetchone()
+        conn.close()
+        cfg = {}
+        if row and row['config_json']:
+            try:
+                cfg = json.loads(row['config_json'])
+            except Exception:
+                cfg = {}
+        return jsonify({
+            'success': True,
+            'config': cfg,
+            'updated_at': row['updated_at'] if row else None
+        })
+
+    data = request.get_json(silent=True) or {}
+    if data.get('reset'):
+        conn.execute("DELETE FROM app_custom_templates WHERE template_key = 'leave_form_16'")
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'config': {}, 'message': 'ছুটির ফরমটি সফলভাবে ডিফল্ট ডিজাইনে রিসেট করা হয়েছে!'})
+
+    cfg = data.get('config') or {}
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+    conn.execute("""
+        INSERT INTO app_custom_templates (template_key, config_json, updated_at)
+        VALUES ('leave_form_16', ?, ?)
+        ON CONFLICT(template_key) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at
+    """, (json.dumps(cfg, ensure_ascii=False), now_str))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'config': cfg, 'updated_at': now_str, 'message': 'কাস্টম ছুটির ফরম টেমপ্লেট সফলভাবে সংরক্ষিত হয়েছে!'})
+
+
+@app.route('/api/leave-form/save-to-employee', methods=['POST'])
+def api_leave_form_save_to_employee():
+    """Save an applied leave from Form 16 directly into the employee's leave_records & CL/SL/EL totals."""
+    data = request.get_json(silent=True) or {}
+    emp_id = str(data.get('emp_id') or '').strip()
+    leave_type = str(data.get('leave_type') or '').strip().upper()
+    from_date = str(data.get('from_date') or '').strip()
+    to_date = str(data.get('to_date') or from_date).strip()
+    reason = str(data.get('reason') or '').strip()
+    try:
+        days_num = int(float(data.get('days') or 0))
+    except Exception:
+        days_num = 0
+
+    if not emp_id or not leave_type or not from_date:
+        return jsonify({'success': False, 'message': 'অনুগ্রহ করে কর্মী, ছুটির ধরন (CL/SL/EL/ML) এবং শুরুর তারিখ নির্বাচন করুন।'}), 400
+
+    if days_num <= 0:
+        try:
+            d1 = datetime.strptime(from_date, '%Y-%m-%d').date()
+            d2 = datetime.strptime(to_date, '%Y-%m-%d').date()
+            days_num = max(1, (d2 - d1).days + 1)
+        except Exception:
+            days_num = 1
+
+    conn = get_db()
+    row = conn.execute("""
+        SELECT id, name_bn, name_en, leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken
+        FROM employees WHERE emp_id_en = ? OR CAST(id AS TEXT) = ?
+    """, (emp_id, emp_id)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({'success': False, 'message': 'ডাটাবেজে কর্মী পাওয়া যায়নি।'}), 404
+
+    recs = []
+    if row['leave_records']:
+        try:
+            parsed = json.loads(row['leave_records'])
+            if isinstance(parsed, list):
+                recs = parsed
+        except Exception:
+            recs = []
+
+    # Avoid exact duplicate entry
+    new_rec = {
+        'type': leave_type,
+        'start': from_date,
+        'end': to_date,
+        'days': days_num,
+        'reason': reason
+    }
+    dup = any(r.get('start') == from_date and r.get('end') == to_date and r.get('type') == leave_type for r in recs if isinstance(r, dict))
+    if not dup:
+        recs.append(new_rec)
+
+    cl_t = int(row['leave_cl_taken'] or 0)
+    sl_t = int(row['leave_sl_taken'] or 0)
+    el_t = int(row['leave_el_taken'] or 0)
+    if not dup:
+        if leave_type == 'CL':
+            cl_t += days_num
+        elif leave_type == 'SL':
+            sl_t += days_num
+        elif leave_type == 'EL':
+            el_t += days_num
+
+    conn.execute("""
+        UPDATE employees
+        SET leave_records = ?, leave_cl_taken = ?, leave_sl_taken = ?, leave_el_taken = ?,
+            leave_start_date = ?, leave_end_date = ?, leave_reason = ?
+        WHERE id = ?
+    """, (json.dumps(recs, ensure_ascii=False), cl_t, sl_t, el_t, from_date, to_date, reason, row['id']))
+    conn.commit()
+    conn.close()
+
+    emp_name = row['name_bn'] or row['name_en'] or emp_id
+    return jsonify({
+        'success': True,
+        'leave_cl_taken': cl_t,
+        'leave_sl_taken': sl_t,
+        'leave_el_taken': el_t,
+        'message': f'✅ {emp_name}-এর {days_num} দিনের {leave_type} ছুটি ({from_date} থেকে {to_date}) কর্মীর HR ফাইল ও হাজিরা রেকর্ডে সংরক্ষিত হয়েছে!'
+    })
+
 def open_browser(port=5050):
     try:
         webbrowser.open(f'http://127.0.0.1:{port}')
