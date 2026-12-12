@@ -5083,6 +5083,382 @@ def api_leave_form_save_to_employee():
         'message': f'✅ {emp_name}-এর {days_num} দিনের {leave_type} ছুটি ({from_date} থেকে {to_date}) কর্মীর HR ফাইল ও হাজিরা রেকর্ডে সংরক্ষিত হয়েছে!'
     })
 
+
+# =====================================================================
+# BANGLADESH LABOUR ACT 2006 (SEC 115, 116, 117) LEAVE ENTITLEMENT ENGINE
+# - CL (10) & SL (14): Reset every Jan 1; Pro-rata from joining date for mid-year new joiners
+# - EL: 1 day per 18 working days (biometric if >=10 months data, else est. 26 days/month from join date)
+# - EL Carry-Forward: Unused EL from previous year rolls into next year (Cap: 40 Workers / 60 Staff)
+# - Editable Year Start Date & optional manual EL carry-forward override per employee/year
+# =====================================================================
+
+def _ensure_leave_settings_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS employee_leave_settings (
+            emp_id TEXT NOT NULL,
+            reg_year INTEGER NOT NULL,
+            year_start_date TEXT,
+            prev_el_override REAL,
+            updated_at TEXT,
+            PRIMARY KEY (emp_id, reg_year)
+        )
+    """)
+
+def _parse_any_date(raw_str):
+    if not raw_str:
+        return None
+    s = str(raw_str).strip()
+    # Convert Bengali digits to English
+    bn_map = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
+    s = s.translate(bn_map)
+    s = re.sub(r'[^\d./\-]', '', s)
+    if not s:
+        return None
+    parts = [p for p in re.split(r'[./\-]', s) if p]
+    if len(parts) != 3:
+        return None
+    try:
+        nums = [int(p) for p in parts]
+        if nums[0] > 1900:  # YYYY-MM-DD
+            y, m, d = nums[0], nums[1], nums[2]
+        else:  # DD-MM-YYYY or DD-MM-YY
+            d, m, y = nums[0], nums[1], nums[2]
+            if y < 100:
+                y = 2000 + y if y <= 50 else 1900 + y
+        return date(y, m, d)
+    except Exception:
+        return None
+
+def _is_staff_for_el_cap(section='', designation=''):
+    sec_l = str(section or '').lower()
+    des_l = str(designation or '').lower()
+    if 'head office' in sec_l or 'factory staff' in sec_l or 'office' in sec_l or 'staff' in sec_l:
+        return True
+    staff_kw = ['manager', 'executive', 'officer', 'incharge', 'in-charge', 'supervisor', 'apm', 'director', 'account', 'admin', 'hr', 'security', 'driver', 'store', 'clerk', 'staff', 'ম্যানেজার', 'অফিসার', 'সুপারভাইজার', 'ইনচার্জ', 'স্টাফ']
+    return any(k in des_l for k in staff_kw)
+
+def _extract_leave_entries_by_year(leave_records_raw, legacy_cl=0, legacy_sl=0, legacy_el=0, legacy_date_str='', default_year=None):
+    """Parse employee leave_records JSON into per-year taken CL/SL/EL sums and entry list."""
+    by_year = {}
+    parsed_entries = []
+    if leave_records_raw:
+        try:
+            arr = json.loads(leave_records_raw)
+            if isinstance(arr, list):
+                for item in arr:
+                    if not isinstance(item, dict):
+                        continue
+                    ltype = str(item.get('type') or '').strip().upper()
+                    days = float(item.get('days') or 0)
+                    start_raw = item.get('startIso') or item.get('start') or item.get('dateBn') or ''
+                    dt = _parse_any_date(start_raw)
+                    yr = dt.year if dt else (default_year or bd_now().year)
+                    if yr not in by_year:
+                        by_year[yr] = {'CL': 0.0, 'SL': 0.0, 'EL': 0.0, 'ML': 0.0}
+                    if ltype in by_year[yr]:
+                        by_year[yr][ltype] += days
+                    parsed_entries.append({
+                        'year': yr,
+                        'type': ltype,
+                        'days': days,
+                        'start_iso': dt.strftime('%Y-%m-%d') if dt else '',
+                        'raw': item
+                    })
+        except Exception:
+            pass
+
+    if not parsed_entries and (legacy_cl or legacy_sl or legacy_el):
+        dt_leg = _parse_any_date(legacy_date_str)
+        yr = dt_leg.year if dt_leg else (default_year or bd_now().year)
+        by_year[yr] = {
+            'CL': float(legacy_cl or 0),
+            'SL': float(legacy_sl or 0),
+            'EL': float(legacy_el or 0),
+            'ML': 0.0
+        }
+    return by_year
+
+def calculate_employee_leave_entitlement(emp_row, target_year, custom_year_start=None, prev_el_override=None, conn=None):
+    """
+    Calculate Bangladesh Labour Act 2006 (Sec 115, 116, 117) leave entitlement for an employee in target_year.
+    """
+    today_d = bd_now().date()
+    card = str(emp_row['emp_id_en'] or '').strip()
+    sec = str(emp_row['section_en'] or emp_row['section_bn'] or '').strip()
+    desig = str(emp_row['designation_en'] or emp_row['designation_bn'] or '').strip()
+    join_raw = emp_row['joining_date_en'] or emp_row['joining_date_bn'] or ''
+    join_d = _parse_any_date(join_raw)
+
+    is_staff = _is_staff_for_el_cap(sec, desig)
+    el_cap = 60 if is_staff else 40
+
+    # Editable Year Start Date (default Jan 1 of target_year)
+    default_start = date(target_year, 1, 1)
+    year_start_d = _parse_any_date(custom_year_start) if custom_year_start else default_start
+    if not year_start_d:
+        year_start_d = default_start
+    year_end_d = date(target_year, 12, 31)
+    days_in_target_year = 366 if calendar.isleap(target_year) else 365
+
+    # Parse historical taken leaves per year
+    taken_by_year = _extract_leave_entries_by_year(
+        emp_row['leave_records'],
+        emp_row['leave_cl_taken'],
+        emp_row['leave_sl_taken'],
+        emp_row['leave_el_taken'],
+        emp_row['leave_start_date'],
+        default_year=target_year
+    )
+
+    # 1. Casual Leave (CL: 10) & Sick Leave (SL: 14) -> Reset every Jan 1; Pro-rata for new mid-year joiners
+    is_new_joiner_in_year = False
+    pro_rata_days = days_in_target_year
+    if join_d and join_d > year_end_d:
+        cl_entitled = 0
+        sl_entitled = 0
+        is_new_joiner_in_year = True
+        pro_rata_days = 0
+    elif join_d and join_d > year_start_d and join_d <= year_end_d:
+        # Joined mid-year during target_year -> Pro-rata from joining date to Dec 31!
+        is_new_joiner_in_year = True
+        pro_rata_days = max(1, (year_end_d - join_d).days + 1)
+        cl_entitled = min(10, max(0, int(round(10.0 * pro_rata_days / days_in_target_year))))
+        sl_entitled = min(14, max(0, int(round(14.0 * pro_rata_days / days_in_target_year))))
+    else:
+        cl_entitled = 10
+        sl_entitled = 14
+
+    # 2. Earned Leave (EL: 1 day per 18 working days, carry forward unused EL across years, capped at 40/60)
+    # Query biometric distinct punch days per year for this employee (only used if >= 10 months of data exist in that year)
+    bio_days_by_year = {}
+    bio_months_by_year = {}
+    if conn and card:
+        try:
+            for r in conn.execute("""
+                SELECT substr(punch_date, 1, 4) as yr,
+                       COUNT(DISTINCT punch_date) as p_days,
+                       COUNT(DISTINCT substr(punch_date, 1, 7)) as p_months
+                FROM biometric_punches
+                WHERE emp_pin = ?
+                GROUP BY yr
+            """, (card,)).fetchall():
+                if r[0] and r[0].isdigit():
+                    y_int = int(r[0])
+                    bio_days_by_year[y_int] = int(r[1] or 0)
+                    bio_months_by_year[y_int] = int(r[2] or 0)
+        except Exception:
+            pass
+
+    # Service duration as of target_year end (or today if target_year == current year)
+    ref_service_d = min(today_d, year_end_d) if target_year == today_d.year else year_end_d
+    service_days = (ref_service_d - join_d).days if (join_d and ref_service_d >= join_d) else 0
+    completed_one_year = (join_d is not None and service_days >= 365)
+
+    el_prev_carry = 0
+    el_newly_earned = 0
+    el_working_days_used = 0
+    el_calc_source = 'নতুন কর্মী (১ বছর পূর্ণ হয়নি)'
+    el_history_breakdown = []
+
+    if join_d is None:
+        # No joining date recorded -> fallback standard 17 days (312 / 18)
+        el_newly_earned = 17
+        el_working_days_used = 312
+        el_calc_source = 'যোগদানের তারিখ নেই (ডিফল্ট ৩১২ কর্মদিবস ÷ ১৮)'
+    elif not completed_one_year:
+        el_prev_carry = 0
+        el_newly_earned = 0
+        el_working_days_used = 0
+        el_calc_source = f'নতুন কর্মী (চাকরির মেয়াদ {max(0, service_days)} দিন — ১ বছর পূর্ণ হলে EL যুক্ত হবে)'
+    else:
+        # Simulate year-by-year from joining_year up to target_year!
+        # In year y: working days in year y earn EL credited on Jan 1 of year y+1.
+        running_opening_el = 0
+        for sim_y in range(join_d.year, target_year):
+            y_start = max(join_d, date(sim_y, 1, 1))
+            y_end = date(sim_y, 12, 31)
+            active_cal_days = max(0, (y_end - y_start).days + 1)
+
+            # Check if full biometric data (>=10 months) exists for sim_y, else estimate 26 working days/month
+            if bio_months_by_year.get(sim_y, 0) >= 10:
+                w_days = bio_days_by_year.get(sim_y, 0)
+                src_lbl = f'বায়োমেট্রিক হাজিরা ({sim_y})'
+            else:
+                # 26 working days per month (max 312 for a full 12-month year)
+                est_months = active_cal_days / 30.4375
+                w_days = min(312, int(round(est_months * 26.0)))
+                src_lbl = f'আনুমানিক কর্মদিবস ({sim_y}: ২৬ দিন/মাস)'
+
+            earned_next = int(w_days // 18)
+            taken_in_sim = int(round(taken_by_year.get(sim_y, {}).get('EL', 0)))
+            closing_unused = max(0, running_opening_el - taken_in_sim)
+            next_opening = min(el_cap, closing_unused + earned_next)
+
+            el_history_breakdown.append({
+                'year': sim_y,
+                'working_days': w_days,
+                'earned_el': earned_next,
+                'taken_el': taken_in_sim,
+                'carry_out': closing_unused,
+                'next_year_opening': next_opening,
+                'source': src_lbl
+            })
+
+            if sim_y == target_year - 1:
+                el_prev_carry = closing_unused
+                el_newly_earned = earned_next
+                el_working_days_used = w_days
+                el_calc_source = f'{src_lbl}: {w_days} কর্মদিবস ÷ ১৮ = {earned_next} দিন'
+
+            running_opening_el = next_opening
+
+    # Apply manual previous-year EL carry-forward override if HR saved one for this year
+    manual_override_used = False
+    if prev_el_override is not None and str(prev_el_override).strip() != '':
+        try:
+            el_prev_carry = max(0, int(round(float(prev_el_override))))
+            manual_override_used = True
+        except Exception:
+            pass
+
+    raw_el_total = el_prev_carry + el_newly_earned
+    el_entitled = min(el_cap, raw_el_total)
+    el_capped = (raw_el_total > el_cap)
+
+    # Taken leaves specifically in target_year
+    yr_taken = taken_by_year.get(target_year, {'CL': 0.0, 'SL': 0.0, 'EL': 0.0, 'ML': 0.0})
+    cl_taken_yr = int(round(yr_taken.get('CL', 0)))
+    sl_taken_yr = int(round(yr_taken.get('SL', 0)))
+    el_taken_yr = int(round(yr_taken.get('EL', 0)))
+
+    # Effective opening label date (if mid-year joiner & no custom year_start override, show joining date)
+    effective_open_d = join_d if (is_new_joiner_in_year and not custom_year_start and join_d) else year_start_d
+
+    return {
+        'emp_id': card,
+        'year': target_year,
+        'year_start_iso': year_start_d.strftime('%Y-%m-%d'),
+        'effective_open_iso': effective_open_d.strftime('%Y-%m-%d'),
+        'joining_date_iso': join_d.strftime('%Y-%m-%d') if join_d else '',
+        'is_staff': is_staff,
+        'category_bn': 'অফিস / ফ্যাক্টরি স্টাফ' if is_staff else 'কারখানার শ্রমিক',
+        'el_cap': el_cap,
+        'is_new_joiner_in_year': is_new_joiner_in_year,
+        'pro_rata_days': pro_rata_days,
+        'completed_one_year': completed_one_year,
+        'service_days': service_days,
+        'cl_entitled': cl_entitled,
+        'sl_entitled': sl_entitled,
+        'el_prev_carry': el_prev_carry,
+        'el_newly_earned': el_newly_earned,
+        'el_raw_total': raw_el_total,
+        'el_entitled': el_entitled,
+        'el_capped': el_capped,
+        'el_working_days_used': el_working_days_used,
+        'el_calc_source': el_calc_source,
+        'manual_override_used': manual_override_used,
+        'cl_taken_year': cl_taken_yr,
+        'sl_taken_year': sl_taken_yr,
+        'el_taken_year': el_taken_yr,
+        'cl_balance': max(0, cl_entitled - cl_taken_yr),
+        'sl_balance': max(0, sl_entitled - sl_taken_yr),
+        'el_balance': max(0, el_entitled - el_taken_yr),
+        'el_history': el_history_breakdown
+    }
+
+
+@app.route('/api/employee-leave-entitlement', methods=['GET'])
+def api_employee_leave_entitlement():
+    emp_id = request.args.get('emp_id', '').strip()
+    try:
+        target_year = int(request.args.get('year') or bd_now().year)
+    except Exception:
+        target_year = bd_now().year
+    req_year_start = request.args.get('year_start', '').strip()
+    req_prev_el = request.args.get('prev_el_override', '').strip()
+
+    if not emp_id:
+        return jsonify({'success': False, 'error': 'emp_id required'}), 400
+
+    conn = get_db()
+    _ensure_leave_settings_table(conn)
+    row = conn.execute("""
+        SELECT id, emp_id_en, name_bn, name_en, designation_en, designation_bn,
+               section_en, section_bn, joining_date_en, joining_date_bn,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees
+        WHERE emp_id_en = ? OR CAST(id AS TEXT) = ?
+    """, (emp_id, emp_id)).fetchone()
+
+    if not row:
+        conn.close()
+        return jsonify({'success': False, 'error': 'কর্মী পাওয়া যায়নি'}), 404
+
+    card = str(row['emp_id_en']).strip()
+    saved = conn.execute(
+        "SELECT year_start_date, prev_el_override FROM employee_leave_settings WHERE emp_id = ? AND reg_year = ?",
+        (card, target_year)
+    ).fetchone()
+
+    use_year_start = req_year_start or (saved['year_start_date'] if saved and saved['year_start_date'] else '')
+    use_prev_el = req_prev_el if req_prev_el != '' else (saved['prev_el_override'] if saved and saved['prev_el_override'] is not None else None)
+
+    calc = calculate_employee_leave_entitlement(
+        row, target_year,
+        custom_year_start=use_year_start,
+        prev_el_override=use_prev_el,
+        conn=conn
+    )
+    conn.close()
+    return jsonify({
+        'success': True,
+        'saved_year_start': saved['year_start_date'] if saved else '',
+        'saved_prev_el_override': saved['prev_el_override'] if saved else None,
+        'entitlement': calc
+    })
+
+
+@app.route('/api/employee-leave-entitlement/settings', methods=['POST'])
+def api_save_employee_leave_settings():
+    data = request.get_json(silent=True) or {}
+    emp_id = str(data.get('emp_id') or '').strip()
+    try:
+        reg_year = int(data.get('year') or bd_now().year)
+    except Exception:
+        reg_year = bd_now().year
+    year_start_date = str(data.get('year_start_date') or '').strip()
+    prev_el_raw = data.get('prev_el_override')
+    prev_el_val = None
+    if prev_el_raw is not None and str(prev_el_raw).strip() != '':
+        try:
+            prev_el_val = float(prev_el_raw)
+        except Exception:
+            prev_el_val = None
+
+    if not emp_id:
+        return jsonify({'success': False, 'message': 'কর্মীর আইডি পাওয়া যায়নি।'}), 400
+
+    conn = get_db()
+    _ensure_leave_settings_table(conn)
+    if data.get('reset'):
+        conn.execute("DELETE FROM employee_leave_settings WHERE emp_id = ? AND reg_year = ?", (emp_id, reg_year))
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'message': f'{reg_year} সালের কাস্টম ছুটির সেটিংস রিসেট করা হয়েছে!'})
+
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+    conn.execute("""
+        INSERT INTO employee_leave_settings (emp_id, reg_year, year_start_date, prev_el_override, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(emp_id, reg_year) DO UPDATE SET
+            year_start_date = excluded.year_start_date,
+            prev_el_override = excluded.prev_el_override,
+            updated_at = excluded.updated_at
+    """, (emp_id, reg_year, year_start_date or None, prev_el_val, now_str))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'message': f'✅ {reg_year} সালের প্রথম দিন ও অর্জিত ছুটির সেটিংস সংরক্ষিত হয়েছে!'})
+
 def open_browser(port=5050):
     try:
         webbrowser.open(f'http://127.0.0.1:{port}')

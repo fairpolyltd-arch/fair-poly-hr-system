@@ -798,6 +798,164 @@ function deleteLeaveEntry(entryId) {
     updateAllDocumentsFromForm();
 }
 
+let currentLeaveEntitlement = null;
+let _lastLeaveEntEmpId = null;
+let _lrPrevElDebounce = null;
+
+function _getEntryYear(entry, fallbackYear) {
+    const raw = (entry && (entry.startIso || entry.start || entry.dateBn)) || '';
+    if (!raw) return fallbackYear;
+    const en = toEnNum(String(raw)).trim();
+    const mIso = en.match(/^(\d{4})[.\-\/]/);
+    if (mIso) return parseInt(mIso[1], 10);
+    const mDmy = en.match(/[.\-\/](\d{4})$/);
+    if (mDmy) return parseInt(mDmy[1], 10);
+    return fallbackYear;
+}
+
+function onLeaveRegisterYearChanged() {
+    const yrSel = document.getElementById('lrYearSelect');
+    const startIn = document.getElementById('lrYearStartDateInput');
+    const prevElIn = document.getElementById('lrPrevElOverride');
+    const yr = yrSel ? parseInt(yrSel.value, 10) : new Date().getFullYear();
+    if (startIn) startIn.value = `${yr}-01-01`;
+    if (prevElIn) prevElIn.value = '';
+    fetchLeaveRegisterEntitlement(false);
+}
+
+function onLeaveRegisterPrevElInput() {
+    if (_lrPrevElDebounce) clearTimeout(_lrPrevElDebounce);
+    _lrPrevElDebounce = setTimeout(() => {
+        fetchLeaveRegisterEntitlement(true);
+    }, 220);
+}
+
+async function fetchLeaveRegisterEntitlement(useCurrentInputs) {
+    const empId = (document.getElementById('emp_id_en')?.value || '').trim();
+    const yrSel = document.getElementById('lrYearSelect');
+    const startIn = document.getElementById('lrYearStartDateInput');
+    const prevElIn = document.getElementById('lrPrevElOverride');
+    const box = document.getElementById('lrCalcBreakdownBox');
+
+    const yr = (yrSel && yrSel.value) ? parseInt(yrSel.value, 10) : new Date().getFullYear();
+    if (!empId) {
+        currentLeaveEntitlement = null;
+        renderForm9Table();
+        updateLeaveSummaryChips();
+        return;
+    }
+
+    const qs = new URLSearchParams({ emp_id: empId, year: String(yr) });
+    if (useCurrentInputs) {
+        if (startIn && startIn.value) qs.set('year_start', startIn.value);
+        if (prevElIn && prevElIn.value !== '') qs.set('prev_el_override', prevElIn.value);
+    }
+
+    try {
+        const res = await fetch(`/api/employee-leave-entitlement?${qs.toString()}`);
+        const data = await res.json();
+        if (!data.success || !data.entitlement) return;
+
+        currentLeaveEntitlement = data.entitlement;
+        const ent = data.entitlement;
+
+        // Populate saved inputs when loading fresh (not while user is typing)
+        if (!useCurrentInputs) {
+            if (startIn) startIn.value = data.saved_year_start || ent.year_start_iso || `${yr}-01-01`;
+            if (prevElIn) {
+                prevElIn.value = (data.saved_prev_el_override !== null && data.saved_prev_el_override !== undefined)
+                    ? data.saved_prev_el_override : '';
+            }
+        }
+
+        // Update breakdown banner
+        if (box) {
+            const joinTxt = ent.joining_date_iso ? formatIsoToBn(ent.joining_date_iso) : 'উল্লেখ নেই';
+            const clNote = ent.is_new_joiner_in_year
+                ? `নতুন কর্মী (যোগদান থেকে ${toBnNum(ent.pro_rata_days)} দিন অনুপাতে প্রো-রাটা)`
+                : `১ জানুয়ারি রিসেট (পূর্ণ কোটা)`;
+            const elCapNote = ent.el_capped
+                ? ` <span style="color:#b45309; font-weight:700;">(মোট ${toBnNum(ent.el_raw_total)} দিন → আইনি সীমা ${toBnNum(ent.el_cap)} দিন)</span>`
+                : ` (সর্বোচ্চ সীমা: ${toBnNum(ent.el_cap)} দিন)`;
+            box.innerHTML = `
+                <div><strong>📋 বাংলাদেশ শ্রম আইন ২০০৬ (ধারা ১১৫, ১১৬, ১১৭) হিসাব — ${toBnNum(ent.year)} সাল</strong> | ক্যাটাগরি: <b>${ent.category_bn}</b> | যোগদান: <b>${joinTxt}</b></div>
+                <div style="margin-top:3px;">
+                    • <strong>নৈমিত্তিক (CL):</strong> <b>${toBnNum(ent.cl_entitled)} দিন</b> &nbsp;|&nbsp;
+                    <strong>অসুস্থতা (SL):</strong> <b>${toBnNum(ent.sl_entitled)} দিন</b> <span style="color:#475569;">(${clNote})</span>
+                </div>
+                <div style="margin-top:2px;">
+                    • <strong>অর্জিত ছুটি (EL):</strong> আগের বছরের অবশিষ্ট <b>${toBnNum(ent.el_prev_carry)} দিন</b> + নতুন অর্জিত <b>${toBnNum(ent.el_newly_earned)} দিন</b> = <strong style="color:#0f766e;">${toBnNum(ent.el_entitled)} দিন</strong>${elCapNote}<br>
+                    <span style="font-size:11px; color:#475569;">হিসাবের ভিত্তি: ${ent.el_calc_source}${ent.manual_override_used ? ' (ম্যানুয়াল ক্যারি-ফরোয়ার্ড প্রয়োগকৃত)' : ''}</span>
+                </div>
+            `;
+        }
+
+        // Sync Form 16 quota inputs unless user explicitly customized template quotas
+        const laQCl = document.getElementById('laQuotaCl');
+        const laQSl = document.getElementById('laQuotaSl');
+        const laQEl = document.getElementById('laQuotaEl');
+        if (laQCl) laQCl.value = ent.cl_entitled;
+        if (laQSl) laQSl.value = ent.sl_entitled;
+        if (laQEl) laQEl.value = ent.el_entitled;
+
+        renderForm9Table();
+        updateLeaveSummaryChips();
+        syncLeaveAppPreview();
+    } catch (e) {
+        console.error('Error fetching leave entitlement:', e);
+    }
+}
+
+async function saveLeaveRegisterSettings() {
+    const empId = (document.getElementById('emp_id_en')?.value || '').trim();
+    const yr = parseInt(document.getElementById('lrYearSelect')?.value || new Date().getFullYear(), 10);
+    const startVal = (document.getElementById('lrYearStartDateInput')?.value || '').trim();
+    const prevElVal = document.getElementById('lrPrevElOverride')?.value;
+    if (!empId) {
+        alert('⚠️ অনুগ্রহ করে আগে একজন কর্মী নির্বাচন করুন।');
+        return;
+    }
+    try {
+        const res = await fetch('/api/employee-leave-entitlement/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                emp_id: empId,
+                year: yr,
+                year_start_date: startVal,
+                prev_el_override: prevElVal
+            })
+        });
+        const data = await res.json();
+        alert(data.success ? data.message : `⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
+        await fetchLeaveRegisterEntitlement(false);
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function resetLeaveRegisterSettings() {
+    const empId = (document.getElementById('emp_id_en')?.value || '').trim();
+    const yr = parseInt(document.getElementById('lrYearSelect')?.value || new Date().getFullYear(), 10);
+    if (!empId) return;
+    try {
+        const res = await fetch('/api/employee-leave-entitlement/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emp_id: empId, year: yr, reset: true })
+        });
+        const data = await res.json();
+        const startIn = document.getElementById('lrYearStartDateInput');
+        const prevElIn = document.getElementById('lrPrevElOverride');
+        if (startIn) startIn.value = `${yr}-01-01`;
+        if (prevElIn) prevElIn.value = '';
+        await fetchLeaveRegisterEntitlement(false);
+        alert(data.success ? `✅ ${data.message}` : '✅ অটো রিসেট সম্পন্ন হয়েছে।');
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
 function renderLeaveModule() {
     renderLeaveEntriesMasterTable();
     renderForm9Table();
@@ -805,28 +963,34 @@ function renderLeaveModule() {
 }
 
 function updateLeaveSummaryChips() {
+    const targetYear = parseInt(document.getElementById('lrYearSelect')?.value || new Date().getFullYear(), 10);
     let clTotal = 0;
     let slTotal = 0;
     let elTotal = 0;
 
     currentLeaveRecords.forEach(r => {
+        if (_getEntryYear(r, targetYear) !== targetYear) return;
         const d = parseFloat(r.days) || 0;
         if (r.type === 'CL') clTotal += d;
         else if (r.type === 'SL') slTotal += d;
         else if (r.type === 'EL') elTotal += d;
     });
 
+    const maxCl = (currentLeaveEntitlement && currentLeaveEntitlement.cl_entitled !== undefined) ? currentLeaveEntitlement.cl_entitled : 10;
+    const maxSl = (currentLeaveEntitlement && currentLeaveEntitlement.sl_entitled !== undefined) ? currentLeaveEntitlement.sl_entitled : 14;
+    const maxEl = (currentLeaveEntitlement && currentLeaveEntitlement.el_entitled !== undefined) ? currentLeaveEntitlement.el_entitled : 18;
+
     const sumClEl = document.getElementById('summaryCl');
     const sumSlEl = document.getElementById('summarySl');
     const sumElEl = document.getElementById('summaryEl');
     const sumTotalEl = document.getElementById('summaryTotalTaken');
 
-    if (sumClEl) sumClEl.textContent = `${toBnNum(clTotal)} / ১০`;
-    if (sumSlEl) sumSlEl.textContent = `${toBnNum(slTotal)} / ১৪`;
-    if (sumElEl) sumElEl.textContent = `${toBnNum(elTotal)} / ১৮`;
+    if (sumClEl) sumClEl.textContent = `${toBnNum(clTotal)} / ${toBnNum(maxCl)}`;
+    if (sumSlEl) sumSlEl.textContent = `${toBnNum(slTotal)} / ${toBnNum(maxSl)}`;
+    if (sumElEl) sumElEl.textContent = `${toBnNum(elTotal)} / ${toBnNum(maxEl)}`;
     if (sumTotalEl) sumTotalEl.textContent = toBnNum(clTotal + slTotal + elTotal);
 
-    // Sync legacy hidden inputs
+    // Sync legacy hidden inputs & balance spans
     const hCl = document.getElementById('leave_cl_taken');
     const hSl = document.getElementById('leave_sl_taken');
     const hEl = document.getElementById('leave_el_taken');
@@ -838,6 +1002,13 @@ function updateLeaveSummaryChips() {
     if (hDate && currentLeaveRecords.length > 0) {
         hDate.value = currentLeaveRecords[currentLeaveRecords.length - 1].dateBn;
     }
+
+    setAll('d-leave-cl', toBnNum(clTotal));
+    setAll('d-leave-sl', toBnNum(slTotal));
+    setAll('d-leave-el', toBnNum(elTotal));
+    setAll('d-bal-cl', toBnNum(Math.max(0, maxCl - clTotal)));
+    setAll('d-bal-sl', toBnNum(Math.max(0, maxSl - slTotal)));
+    setAll('d-bal-el', toBnNum(Math.max(0, maxEl - elTotal)));
 }
 
 function renderLeaveEntriesMasterTable() {
@@ -906,27 +1077,56 @@ function renderForm9Table() {
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    // Opening Balance Row (as of Jan 1)
-    let remCL = 10;
-    let remSL = 14;
-    let remEL = 18;
+    const ent = currentLeaveEntitlement;
+    const targetYear = (ent && ent.year) ? ent.year : parseInt(document.getElementById('lrYearSelect')?.value || new Date().getFullYear(), 10);
+    const startIso = document.getElementById('lrYearStartDateInput')?.value || (ent && ent.effective_open_iso) || `${targetYear}-01-01`;
+    const startBn = formatIsoToBn(startIso);
+
+    let remCL = (ent && ent.cl_entitled !== undefined) ? ent.cl_entitled : 10;
+    let remSL = (ent && ent.sl_entitled !== undefined) ? ent.sl_entitled : 14;
+    let remEL = (ent && ent.el_entitled !== undefined) ? ent.el_entitled : 18;
+
+    // Update printable header metadata & column quota labels
+    const elYrLbl = document.getElementById('lrDocYearLabel');
+    const elStartLbl = document.getElementById('lrDocStartDateLabel');
+    const elCatLbl = document.getElementById('lrDocCategoryLabel');
+    const thCl = document.getElementById('lrThCl');
+    const thSl = document.getElementById('lrThSl');
+    const thEl = document.getElementById('lrThEl');
+    if (elYrLbl) elYrLbl.textContent = toBnNum(targetYear);
+    if (elStartLbl) elStartLbl.textContent = startBn;
+    if (elCatLbl && ent) elCatLbl.textContent = `${ent.category_bn} — EL সীমা ${toBnNum(ent.el_cap)} দিন`;
+    if (thCl) thCl.textContent = `নৈমিত্তিক (${toBnNum(remCL)} দিন)`;
+    if (thSl) thSl.textContent = `অসুস্থতা (${toBnNum(remSL)} দিন)`;
+    if (thEl) thEl.textContent = `অর্জিত ছুটি (${toBnNum(remEL)} দিন)`;
+
+    // Opening Balance Row (as of editable Year Start Date / Joining Date)
+    let openSubNote = 'বছরের প্রারম্ভিক ব্যালেন্স';
+    if (ent && ent.is_new_joiner_in_year) {
+        openSubNote = 'নতুন যোগদান — আনুপাতিক কোটা';
+    } else if (ent && (ent.el_prev_carry > 0 || ent.el_newly_earned > 0)) {
+        openSubNote = `প্রারম্ভিক ব্যালেন্স (আগের EL: ${toBnNum(ent.el_prev_carry)} + নতুন: ${toBnNum(ent.el_newly_earned)})`;
+    }
 
     const trOpen = document.createElement('tr');
+    trOpen.style.background = '#f8fafc';
     trOpen.innerHTML = `
-        <td style="text-align:left; padding-left:10px;">০১.০১.${toBnNum(new Date().getFullYear())} (প্রারম্ভিক কোটা)</td>
+        <td style="text-align:left; padding-left:8px;"><strong>${startBn}</strong><br><span style="font-size:10.5px; color:#475569;">${openSubNote}</span></td>
         <td>-</td>
         <td>-</td>
         <td>-</td>
-        <td><strong>১০ দিন</strong></td>
-        <td><strong>১৪ দিন</strong></td>
-        <td><strong>১৮ দিন</strong></td>
+        <td><strong>${toBnNum(remCL)} দিন</strong></td>
+        <td><strong>${toBnNum(remSL)} দিন</strong></td>
+        <td><strong>${toBnNum(remEL)} দিন</strong></td>
         <td>স্বাক্ষরিত</td>
         <td>স্বাক্ষরিত</td>
     `;
     tbody.appendChild(trOpen);
 
-    // If records exist, calculate progressively
-    currentLeaveRecords.forEach((r, idx) => {
+    // Filter records belonging to targetYear only (CL/SL reset every Jan 1)
+    const yearRecords = (currentLeaveRecords || []).filter(r => _getEntryYear(r, targetYear) === targetYear);
+
+    yearRecords.forEach((r) => {
         const d = parseFloat(r.days) || 0;
         let takenCL = '-';
         let takenSL = '-';
@@ -947,7 +1147,7 @@ function renderForm9Table() {
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td style="text-align:left; padding-left:10px;">${dateDesc}</td>
+            <td style="text-align:left; padding-left:8px;">${dateDesc}</td>
             <td>${takenCL}</td>
             <td>${takenSL}</td>
             <td>${takenEL}</td>
@@ -960,23 +1160,28 @@ function renderForm9Table() {
         tbody.appendChild(tr);
     });
 
-    // Add empty rows up to 6 rows to maintain official paper format aesthetic
-    const totalRows = currentLeaveRecords.length + 1;
+    // Empty rows to maintain clean A4 official Form-9 format
+    const totalRows = yearRecords.length + 1;
     for (let i = totalRows; i < 6; i++) {
         const trEmpty = document.createElement('tr');
-        trEmpty.innerHTML = `
-            <td>&nbsp;</td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-        `;
+        trEmpty.innerHTML = `<td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>`;
         tbody.appendChild(trEmpty);
     }
+
+    // Year-End Closing Summary Row (Shows CL/SL reset & EL carry-forward to next year!)
+    const trClose = document.createElement('tr');
+    trClose.style.background = '#fffbeb';
+    trClose.style.fontWeight = 'bold';
+    trClose.innerHTML = `
+        <td style="text-align:left; padding-left:8px;">৩১.১২.${toBnNum(targetYear)} (বছর শেষে অবশিষ্ট)<br><span style="font-size:10px; font-weight:normal; color:#92400e;">CL/SL জানুয়ারিতে রিসেট; অবশিষ্ট EL পরবর্তী বছরে যোগ হবে</span></td>
+        <td colspan="3" style="font-size:11px; color:#475569;">অবশিষ্ট ব্যালেন্স ➔</td>
+        <td><strong>${toBnNum(remCL)} দিন</strong></td>
+        <td><strong>${toBnNum(remSL)} দিন</strong></td>
+        <td style="color:#0f766e; background:#f0fdfa;"><strong>${toBnNum(remEL)} দিন</strong></td>
+        <td>-</td>
+        <td>-</td>
+    `;
+    tbody.appendChild(trClose);
 }
 
 // ---------------------------------------------------------------------
@@ -1242,19 +1447,28 @@ function updateAllDocumentsFromForm() {
     setAll('d-new-house', toBnNum(newHouseRent));
     setAll('d-new-gross', toBnNum(newGross));
 
-    // Leave Register Form-9 fields
+    // Leave Register Form-9 fields (Bangladesh Labour Act 2006 dynamic entitlement)
     const clTaken = parseInt(document.getElementById('leave_cl_taken').value) || 0;
     const slTaken = parseInt(document.getElementById('leave_sl_taken').value) || 0;
     const elTaken = parseInt(document.getElementById('leave_el_taken').value) || 0;
     const lDate = document.getElementById('leave_start_date').value || getTodayBn();
 
+    const entCl = (currentLeaveEntitlement && currentLeaveEntitlement.emp_id === idEn) ? currentLeaveEntitlement.cl_entitled : 10;
+    const entSl = (currentLeaveEntitlement && currentLeaveEntitlement.emp_id === idEn) ? currentLeaveEntitlement.sl_entitled : 14;
+    const entEl = (currentLeaveEntitlement && currentLeaveEntitlement.emp_id === idEn) ? currentLeaveEntitlement.el_entitled : 18;
+
     setAll('d-leave-date', lDate);
     setAll('d-leave-cl', toBnNum(clTaken));
     setAll('d-leave-sl', toBnNum(slTaken));
     setAll('d-leave-el', toBnNum(elTaken));
-    setAll('d-bal-cl', toBnNum(Math.max(0, 10 - clTaken)));
-    setAll('d-bal-sl', toBnNum(Math.max(0, 14 - slTaken)));
-    setAll('d-bal-el', toBnNum(Math.max(0, 18 - elTaken)));
+    setAll('d-bal-cl', toBnNum(Math.max(0, entCl - clTaken)));
+    setAll('d-bal-sl', toBnNum(Math.max(0, entSl - slTaken)));
+    setAll('d-bal-el', toBnNum(Math.max(0, entEl - elTaken)));
+
+    if (idEn && _lastLeaveEntEmpId !== idEn) {
+        _lastLeaveEntEmpId = idEn;
+        fetchLeaveRegisterEntitlement(false);
+    }
 
     // Notices LL-1, LL-2, LL-3
     const nAbsent = document.getElementById('notice_absent_date').value || '........................';
