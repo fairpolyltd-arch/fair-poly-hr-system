@@ -2676,6 +2676,9 @@
                     <button type="button" class="btn btn-secondary" id="btnAttSubMonthly" onclick="switchAttSubTab('monthly')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
                         🗓️ পুরো মাসের হাজিরা শিট (Monthly Attendance Sheet)
                     </button>
+                    <button type="button" class="btn btn-secondary" id="btnAttSubOT" onclick="switchAttSubTab('ot')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
+                        ⏱️ মাসিক ওটি সাবটোটাল (Monthly OT Subtotal)
+                    </button>
                 </div>
 
                 <!-- SUB VIEW 1: DAILY ATTENDANCE -->
@@ -2794,23 +2797,6 @@
                     <div style="background:#f8fafc; padding:12px; border-radius:8px; border-left:4px solid #64748b;">
                         <div style="font-size:11px; color:#475569;">মোট পাঞ্চ রেকর্ড</div>
                         <div id="dailyStatPunches" style="font-size:19px; font-weight:bold; color:#1e293b;">০ টি</div>
-                    </div>
-                </div>
-                    <div style="background:#ecfdf5; padding:14px; border-radius:8px; border-left:4px solid #10b981;">
-                        <div style="font-size:12px; color:#475569;">আজ উপস্থিত (Present)</div>
-                        <div id="dailyStatPresent" style="font-size:22px; font-weight:bold; color:#065f46;">০ জন</div>
-                    </div>
-                    <div style="background:#fef3c7; padding:14px; border-radius:8px; border-left:4px solid #f59e0b;">
-                        <div style="font-size:12px; color:#475569;">বিলম্বে আগমন (Late In)</div>
-                        <div id="dailyStatLate" style="font-size:22px; font-weight:bold; color:#92400e;">০ জন</div>
-                    </div>
-                    <div style="background:#fee2e2; padding:14px; border-radius:8px; border-left:4px solid #ef4444;">
-                        <div style="font-size:12px; color:#475569;">অনুপস্থিত (Absent)</div>
-                        <div id="dailyStatAbsent" style="font-size:22px; font-weight:bold; color:#991b1b;">০ জন</div>
-                    </div>
-                    <div style="background:#f8fafc; padding:14px; border-radius:8px; border-left:4px solid #64748b;">
-                        <div style="font-size:12px; color:#475569;">মোট ফিঙ্গারপ্রিন্ট পাঞ্চ</div>
-                        <div id="dailyStatPunches" style="font-size:22px; font-weight:bold; color:#1e293b;">০ টি</div>
                     </div>
                 </div>
 
@@ -3015,11 +3001,157 @@
                                         </td>
                                     </tr>
                                 </tbody>
+                                <tfoot id="monthlyAttTableFoot" style="font-weight:bold; background:#e2e8f0;">
+                                </tfoot>
                             </table>
                         </div>
                     </div>
                 </div>
                 <!-- END OF attSubMonthlyView -->
+
+                <!-- SUB VIEW 3: MONTHLY WORKER-WISE OT SUBTOTAL -->
+                <div id="attSubOTView" style="display:none;">
+                    <div class="card-header flex-between" style="flex-wrap:wrap; gap:12px;">
+                        <div>
+                            <h2>⏱️ প্রতি ওয়ার্কারের মাসিক ওটি সাবটোটাল (Monthly Worker-wise OT Subtotal)</h2>
+                            <p class="text-muted">প্রতিটি ওয়ার্কারের প্রতিদিনের ওভারটাইম (১–৩১ তারিখ), মাসিক ওটি সাবটোটাল (ঘণ্টা ও টাকা), সেকশন-ভিত্তিক সাবটোটাল এবং সকল মাসের তুলনামূলক ওটি রিপোর্ট।</p>
+                        </div>
+                        <div class="header-actions no-print" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                            <button type="button" class="btn btn-primary" onclick="window.print()">🖨️ প্রিন্ট করুন</button>
+                            <button type="button" class="btn btn-secondary" style="background:#16a34a; color:white; border:none;" onclick="exportMonthlyOtSubtotalExcel()">📥 এক্সেল (.xlsx) ডাউনলোড</button>
+                        </div>
+                    </div>
+
+                    <!-- MODE SWITCHER & MONTH CONTROLS -->
+                    <div class="payroll-config-card no-print" style="background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:16px; margin-bottom:18px;">
+                        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; justify-content:space-between;">
+                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                <button type="button" id="btnOtSubModeDaily" class="btn" onclick="switchOtSubMode('daily')" style="background:#ea580c; color:white; font-weight:bold; padding:9px 16px; border-radius:6px; border:none; cursor:pointer; font-size:13px;">
+                                    📊 মাসভিত্তিক দিনওয়ারি ওটি সাবটোটাল (১–৩১ তারিখ)
+                                </button>
+                                <button type="button" id="btnOtSubModeAll" class="btn btn-secondary" onclick="switchOtSubMode('all_months')" style="background:#ffffff; color:#1e293b; font-weight:bold; padding:9px 16px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13px;">
+                                    🗓️ সকল মাসের ওয়ার্কার-ভিত্তিক ওটি সাবটোটাল
+                                </button>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                                <div id="otSubMonthWrap" style="width:200px;">
+                                    <label style="font-weight:600; display:block; margin-bottom:4px; font-size:12px; color:#7c2d12;">📅 মাস নির্বাচন করুন:</label>
+                                    <select id="otSubMonthSelect" onchange="loadMonthlyOtSubtotal()" style="padding:8px 10px; background:white; border:1px solid #fdba74; border-radius:6px; width:100%; font-weight:600; color:#0f172a;">
+                                        <option value="">লোড হচ্ছে...</option>
+                                    </select>
+                                </div>
+                                <button type="button" class="btn btn-secondary" style="padding:9px 14px; font-weight:600; font-size:13px; cursor:pointer;" onclick="loadMonthlyOtSubtotal()">🔄 রিফ্রেশ</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- OT SUBTOTAL KPI CARDS -->
+                    <div class="payroll-summary-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:18px;">
+                        <div style="background:#eff6ff; padding:12px; border-radius:8px; border-left:4px solid #3b82f6;">
+                            <div style="font-size:11px; color:#475569;">মোট ওয়ার্কার / কর্মচারী</div>
+                            <div id="otSubStatWorkers" style="font-size:20px; font-weight:bold; color:#1e3a8a;">০ জন</div>
+                        </div>
+                        <div style="background:#ecfdf5; padding:12px; border-radius:8px; border-left:4px solid #10b981;">
+                            <div style="font-size:11px; color:#475569;">ওটি করা কর্মী (OT &gt; 0)</div>
+                            <div id="otSubStatOtWorkers" style="font-size:20px; font-weight:bold; color:#065f46;">০ জন</div>
+                        </div>
+                        <div style="background:#fff7ed; padding:12px; border-radius:8px; border-left:4px solid #ea580c;">
+                            <div style="font-size:11px; color:#9a3412;">⚡ সর্বমোট ওটি ঘণ্টা (Subtotal)</div>
+                            <div id="otSubStatHours" style="font-size:20px; font-weight:bold; color:#c2410c;">০ ঘণ্টা</div>
+                        </div>
+                        <div style="background:#fefce8; padding:12px; border-radius:8px; border-left:4px solid #d97706;">
+                            <div style="font-size:11px; color:#854d0e;">💰 সর্বমোট ওটি টাকা (Subtotal)</div>
+                            <div id="otSubStatAmount" style="font-size:20px; font-weight:bold; color:#92400e;">৳ ০</div>
+                        </div>
+                    </div>
+
+                    <!-- FILTER BAR -->
+                    <div class="payroll-filter-bar no-print" style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 16px; margin-bottom:15px;">
+                        <div style="flex:1; min-width:220px; position:relative;">
+                            <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); font-size:15px;">🔍</span>
+                            <input type="text" id="otSubSearch" placeholder="কার্ড নং, নাম, পদবী বা সেকশন দিয়ে খুঁজুন..." oninput="filterMonthlyOtSubtotalTable()" style="width:100%; padding:8px 12px 8px 36px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; outline:none;">
+                        </div>
+                        <div style="width:170px;">
+                            <select id="otSubSectionFilter" onchange="filterMonthlyOtSubtotalTable()" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:white;">
+                                <option value="">সকল সেকশন (All)</option>
+                            </select>
+                        </div>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600; color:#334155; cursor:pointer; user-select:none;">
+                            <input type="checkbox" id="otSubOnlyWithOt" onchange="filterMonthlyOtSubtotalTable()">
+                            শুধু ওটি করা কর্মী (OT &gt; 0)
+                        </label>
+                        <button type="button" class="btn btn-secondary" onclick="resetMonthlyOtSubtotalFilter()" style="padding:8px 14px; font-size:13px; cursor:pointer;">🔄 রিসেট</button>
+                    </div>
+
+                    <!-- PRINTABLE OT SUBTOTAL SHEET -->
+                    <div class="salary-sheet-paper" id="otSubtotalPrintArea">
+                        <div class="salary-print-header" style="text-align:center; margin-bottom:14px;">
+                            <h2 class="printFactoryNameEn" style="font-size:20px; margin:0; text-transform:uppercase;">FAIR POLY LTD.</h2>
+                            <h3 class="printFactoryNameBn" style="font-size:16px; margin:2px 0 0 0;">ফেয়ার পলি লিঃ</h3>
+                            <p style="font-size:12px; margin:2px 0; color:#555;">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                            <h4 style="margin:6px 0 0 0; font-size:15px; font-weight:bold; text-decoration:underline; color:#9a3412;">
+                                <span id="otSubSheetTitle">MONTHLY WORKER-WISE OVERTIME (OT) SUBTOTAL SHEET</span>
+                            </h4>
+                        </div>
+
+                        <div style="overflow-x:auto;">
+                            <table class="salary-data-table" id="otSubtotalTable" style="width:100%; border-collapse:collapse; font-size:11px; text-align:center;">
+                                <thead id="otSubtotalTableHead"></thead>
+                                <tbody id="otSubtotalTableBody">
+                                    <tr>
+                                        <td style="padding:25px; color:#64748b; font-size:13px; text-align:center;">
+                                            মাসিক ওটি সাবটোটাল ডাটা লোড করা হচ্ছে...
+                                        </td>
+                                    </tr>
+                                </tbody>
+                                <tfoot id="otSubtotalTableFoot" style="font-weight:bold; background:#e2e8f0;"></tfoot>
+                            </table>
+                        </div>
+
+                        <!-- SECTION-WISE OT SUBTOTAL SUMMARY -->
+                        <div style="margin-top:22px;">
+                            <h4 style="margin:0 0 8px 0; font-size:13.5px; color:#1e293b; border-left:4px solid #ea580c; padding-left:8px;">
+                                📌 সেকশন অনুযায়ী ওটি সাবটোটাল সামারি (Section-wise OT Subtotal)
+                            </h4>
+                            <div style="overflow-x:auto;">
+                                <table class="salary-data-table" style="width:100%; max-width:720px; border-collapse:collapse; font-size:12px; text-align:center;">
+                                    <thead>
+                                        <tr style="background:#f1f5f9; font-weight:bold;">
+                                            <th style="border:1px solid #94a3b8; padding:6px 8px; text-align:left;">সেকশন (Section)</th>
+                                            <th style="border:1px solid #94a3b8; padding:6px 6px;">মোট কর্মী</th>
+                                            <th style="border:1px solid #94a3b8; padding:6px 6px;">ওটি করা কর্মী</th>
+                                            <th style="border:1px solid #94a3b8; padding:6px 6px; color:#c2410c;">সাবটোটাল ওটি (ঘণ্টা)</th>
+                                            <th style="border:1px solid #94a3b8; padding:6px 8px; color:#92400e; background:#fef3c7;">সাবটোটাল ওটি টাকা</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="otSubSectionSummaryBody"></tbody>
+                                    <tfoot id="otSubSectionSummaryFoot" style="font-weight:bold; background:#e2e8f0;"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- SIGNATURE BLOCK -->
+                        <div class="salary-sheet-signatures" style="margin-top:38px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
+                            <div>
+                                <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                                <span>Prepared By</span>
+                            </div>
+                            <div>
+                                <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                                <span>Checked By (HR)</span>
+                            </div>
+                            <div>
+                                <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                                <span>Accounts Manager</span>
+                            </div>
+                            <div>
+                                <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                                <span>Managing Director</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- END OF attSubOTView -->
 
             </div>
         </div>
@@ -3263,7 +3395,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261210"></script>
+    <script src="/static/js/app.js?v=20261212"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
@@ -3452,6 +3584,9 @@
                         <tbody id="indivModalTableBody">
                             <!-- Populated by JS -->
                         </tbody>
+                        <tfoot id="indivModalTableFoot" style="font-weight:bold; background:#fff7ed;">
+                            <!-- Monthly OT Subtotal populated by JS -->
+                        </tfoot>
                     </table>
                 </div>
             </div>

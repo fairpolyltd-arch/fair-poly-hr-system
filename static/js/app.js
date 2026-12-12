@@ -3752,36 +3752,42 @@ function getActiveMonthForAction(monthParam) {
 function switchAttSubTab(tabName) {
     const btnDaily = document.getElementById('btnAttSubDaily');
     const btnMonthly = document.getElementById('btnAttSubMonthly');
+    const btnOT = document.getElementById('btnAttSubOT');
     const viewDaily = document.getElementById('attSubDailyView');
     const viewMonthly = document.getElementById('attSubMonthlyView');
+    const viewOT = document.getElementById('attSubOTView');
+
+    const setInactive = (btn) => {
+        if (!btn) return;
+        btn.style.background = '#f1f5f9';
+        btn.style.color = '#1e293b';
+        btn.style.border = '1px solid #cbd5e1';
+    };
+    const setActive = (btn, bg) => {
+        if (!btn) return;
+        btn.style.background = bg || '#16a34a';
+        btn.style.color = 'white';
+        btn.style.border = 'none';
+    };
+
+    setInactive(btnDaily);
+    setInactive(btnMonthly);
+    setInactive(btnOT);
+    if (viewDaily) viewDaily.style.display = 'none';
+    if (viewMonthly) viewMonthly.style.display = 'none';
+    if (viewOT) viewOT.style.display = 'none';
 
     if (tabName === 'monthly') {
-        if (btnDaily) {
-            btnDaily.style.background = '#f1f5f9';
-            btnDaily.style.color = '#1e293b';
-            btnDaily.style.border = '1px solid #cbd5e1';
-        }
-        if (btnMonthly) {
-            btnMonthly.style.background = '#16a34a';
-            btnMonthly.style.color = 'white';
-            btnMonthly.style.border = 'none';
-        }
-        if (viewDaily) viewDaily.style.display = 'none';
+        setActive(btnMonthly, '#16a34a');
         if (viewMonthly) viewMonthly.style.display = 'block';
         loadMonthlyAttendance();
+    } else if (tabName === 'ot') {
+        setActive(btnOT, '#ea580c');
+        if (viewOT) viewOT.style.display = 'block';
+        loadMonthlyOtSubtotal();
     } else {
-        if (btnDaily) {
-            btnDaily.style.background = '#16a34a';
-            btnDaily.style.color = 'white';
-            btnDaily.style.border = 'none';
-        }
-        if (btnMonthly) {
-            btnMonthly.style.background = '#f1f5f9';
-            btnMonthly.style.color = '#1e293b';
-            btnMonthly.style.border = '1px solid #cbd5e1';
-        }
+        setActive(btnDaily, '#16a34a');
         if (viewDaily) viewDaily.style.display = 'block';
-        if (viewMonthly) viewMonthly.style.display = 'none';
         loadDailyAttendance();
     }
 }
@@ -3889,15 +3895,26 @@ function resetMonthlyAttFilter() {
 
 function renderMonthlyAttendanceTable(records) {
     const tbody = document.getElementById('monthlyAttTableBody');
+    const tfoot = document.getElementById('monthlyAttTableFoot');
     if (!tbody) return;
 
     if (!records || records.length === 0) {
         tbody.innerHTML = `<tr><td colspan="15" style="padding:25px; color:#64748b; font-size:13px; text-align:center;">কোনো কর্মীর মাসিক হাজিরা রেকর্ড পাওয়া যায়নি।</td></tr>`;
+        if (tfoot) tfoot.innerHTML = '';
         return;
     }
 
+    let sumP = 0, sumLate = 0, sumH = 0, sumL = 0, sumA = 0, sumDay = 0, sumNight = 0, sumOT = 0;
     let rowsHtml = '';
     records.forEach((r, idx) => {
+        sumP += Number(r.present_days || 0);
+        sumLate += Number(r.late_days || 0);
+        sumH += Number(r.holiday_days || 0);
+        sumL += Number(r.leave_days || 0);
+        sumA += Number(r.absent_days || 0);
+        sumDay += Number(r.day_shifts || 0);
+        sumNight += Number(r.night_shifts || 0);
+        sumOT += Number(r.ot_hours || 0);
         rowsHtml += `
             <tr style="border-bottom:1px solid #cbd5e1; ${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">
                 <td style="border:1px solid #cbd5e1; padding:5px 3px;">${idx + 1}</td>
@@ -3931,6 +3948,23 @@ function renderMonthlyAttendanceTable(records) {
     });
 
     tbody.innerHTML = rowsHtml;
+
+    if (tfoot) {
+        tfoot.innerHTML = `
+            <tr style="background:#e2e8f0; font-weight:bold; border-top:2px solid #64748b;">
+                <td colspan="6" style="border:1px solid #94a3b8; padding:7px 8px; text-align:right;">সাবটোটাল / সর্বমোট (${records.length} জন):</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#15803d;">${sumP}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#b45309;">${sumLate}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#a16207;">${sumH}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#0284c7;">${sumL}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#b91c1c;">${sumA}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#854d0e;">${sumDay}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#6d28d9;">${sumNight}</td>
+                <td style="border:1px solid #94a3b8; padding:6px 4px; color:#c2410c; background:#ffedd5; font-size:12.5px;">⚡ ${Number(sumOT.toFixed(1))} ঘণ্টা</td>
+                <td class="no-print" style="border:1px solid #94a3b8; padding:6px 4px;">-</td>
+            </tr>
+        `;
+    }
 }
 
 function exportMonthlyAttendanceToExcel() {
@@ -4118,6 +4152,30 @@ function renderIndividualAttendanceModal(data) {
     });
 
     tbody.innerHTML = rowsHtml;
+
+    const indivFoot = document.getElementById('indivModalTableFoot');
+    if (indivFoot) {
+        const otHrs = Number(st.total_ot_hours || 0);
+        const otRate = Number(st.ot_rate || 0);
+        const otAmt = Number(st.ot_amount || 0);
+        const otDays = dayLogs.filter(x => Number(x.ot_hours || 0) > 0).length;
+        const rateInfo = st.is_ot_exempt
+            ? 'OT প্রযোজ্য নয় (স্টাফ/অফিস)'
+            : `OT রেট: ৳ ${otRate.toFixed(2)}/ঘণ্টা | মোট ওটি টাকা: ৳ ${Math.round(otAmt).toLocaleString()}`;
+        indivFoot.innerHTML = `
+            <tr style="background:#ffedd5; border-top:2px solid #ea580c; font-weight:bold;">
+                <td colspan="6" style="border:1px solid #cbd5e1; padding:8px 10px; text-align:right; color:#7c2d12;">
+                    মাসিক ওটি সাবটোটাল (${data.month || ''} — মোট ${otDays} দিন ওটি | ${rateInfo}):
+                </td>
+                <td style="border:1px solid #cbd5e1; padding:8px 6px; color:#c2410c; font-size:13px; white-space:nowrap;">
+                    ⚡ ${otHrs} ঘণ্টা
+                </td>
+                <td style="border:1px solid #cbd5e1; padding:8px 6px; color:#92400e; font-size:12.5px; white-space:nowrap;">
+                    ৳ ${Math.round(otAmt).toLocaleString()}
+                </td>
+            </tr>
+        `;
+    }
 }
 
 function closeIndividualMonthlyAttModal(e) {
@@ -4235,6 +4293,368 @@ function exportIndividualAttendanceToExcel() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+}
+
+
+// ---------------------------------------------------------------------
+// 17. MONTHLY WORKER-WISE OT SUBTOTAL (DAY-BY-DAY + ALL-MONTHS MATRIX)
+// ---------------------------------------------------------------------
+
+let currentOtSubMode = 'daily';
+let currentOtSubMonth = '';
+let currentOtSubData = null;
+
+function switchOtSubMode(mode) {
+    currentOtSubMode = (mode === 'all_months') ? 'all_months' : 'daily';
+    const btnDaily = document.getElementById('btnOtSubModeDaily');
+    const btnAll = document.getElementById('btnOtSubModeAll');
+    const monthWrap = document.getElementById('otSubMonthWrap');
+
+    if (currentOtSubMode === 'all_months') {
+        if (btnDaily) { btnDaily.style.background = '#ffffff'; btnDaily.style.color = '#1e293b'; btnDaily.style.border = '1px solid #cbd5e1'; }
+        if (btnAll) { btnAll.style.background = '#ea580c'; btnAll.style.color = 'white'; btnAll.style.border = 'none'; }
+        if (monthWrap) monthWrap.style.display = 'none';
+    } else {
+        if (btnDaily) { btnDaily.style.background = '#ea580c'; btnDaily.style.color = 'white'; btnDaily.style.border = 'none'; }
+        if (btnAll) { btnAll.style.background = '#ffffff'; btnAll.style.color = '#1e293b'; btnAll.style.border = '1px solid #cbd5e1'; }
+        if (monthWrap) monthWrap.style.display = 'block';
+    }
+    loadMonthlyOtSubtotal();
+}
+
+async function loadMonthlyOtSubtotal(targetMonth) {
+    const sel = document.getElementById('otSubMonthSelect');
+    let m = targetMonth || (sel && sel.value ? sel.value : '') || currentOtSubMonth || '';
+
+    const tbody = document.getElementById('otSubtotalTableBody');
+    const tfoot = document.getElementById('otSubtotalTableFoot');
+    if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="20" style="padding:25px; color:#c2410c; font-size:13px; text-align:center;">⏳ মাসিক ওটি সাবটোটাল হিসাব করা হচ্ছে... অনুগ্রহ করে অপেক্ষা করুন।</td></tr>`;
+    }
+    if (tfoot) tfoot.innerHTML = '';
+
+    try {
+        const url = currentOtSubMode === 'all_months'
+            ? '/api/monthly-ot-subtotal?mode=all_months'
+            : `/api/monthly-ot-subtotal?mode=daily${m ? `&month=${encodeURIComponent(m)}` : ''}`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!data.success) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="20" style="padding:25px; color:#dc2626; text-align:center;">❌ ডাটা লোড করতে সমস্যা হয়েছে।</td></tr>`;
+            return;
+        }
+
+        currentOtSubData = data;
+        if (data.month) currentOtSubMonth = data.month;
+
+        // Populate month dropdown
+        if (sel && data.available_months && data.available_months.length > 0) {
+            const activeM = data.month || currentOtSubMonth || data.available_months[0];
+            sel.innerHTML = data.available_months.map(am =>
+                `<option value="${am}" ${am === activeM ? 'selected' : ''}>${am}</option>`
+            ).join('');
+        }
+
+        // Populate section filter
+        const secSel = document.getElementById('otSubSectionFilter');
+        if (secSel && data.records) {
+            const curSec = secSel.value;
+            const secs = new Set();
+            data.records.forEach(r => { if (r.section) secs.add(r.section.trim()); });
+            secSel.innerHTML = '<option value="">সকল সেকশন (All)</option>' +
+                Array.from(secs).sort().map(s => `<option value="${s}">${s}</option>`).join('');
+            if (curSec) secSel.value = curSec;
+        }
+
+        const titleEl = document.getElementById('otSubSheetTitle');
+        if (titleEl) {
+            if (currentOtSubMode === 'all_months') {
+                titleEl.innerText = `ALL MONTHS WORKER-WISE OVERTIME (OT) SUBTOTAL SUMMARY (${(data.months || []).length} MONTHS)`;
+            } else {
+                titleEl.innerText = `MONTHLY WORKER-WISE OVERTIME (OT) SUBTOTAL — ${(data.month || '').toUpperCase()}`;
+            }
+        }
+
+        filterMonthlyOtSubtotalTable();
+    } catch (e) {
+        console.error('Error loading monthly OT subtotal:', e);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="20" style="padding:25px; color:#dc2626; text-align:center;">❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।</td></tr>`;
+    }
+}
+
+function filterMonthlyOtSubtotalTable() {
+    if (!currentOtSubData || !currentOtSubData.records) return;
+    const searchVal = (document.getElementById('otSubSearch')?.value || '').toLowerCase().trim();
+    const secVal = (document.getElementById('otSubSectionFilter')?.value || '').trim();
+    const onlyOt = !!(document.getElementById('otSubOnlyWithOt')?.checked);
+
+    const filtered = currentOtSubData.records.filter(r => {
+        const matchSearch = !searchVal ||
+            String(r.card_no || '').toLowerCase().includes(searchVal) ||
+            String(r.name || '').toLowerCase().includes(searchVal) ||
+            String(r.designation || '').toLowerCase().includes(searchVal) ||
+            String(r.section || '').toLowerCase().includes(searchVal);
+        const matchSec = !secVal || (r.section && r.section.trim() === secVal);
+        const matchOt = !onlyOt || (Number(r.subtotal_ot_hours || 0) > 0);
+        return matchSearch && matchSec && matchOt;
+    });
+
+    // Update KPI cards dynamically for filtered records
+    const otWorkers = filtered.filter(r => Number(r.subtotal_ot_hours || 0) > 0).length;
+    const totHrs = filtered.reduce((acc, r) => acc + Number(r.subtotal_ot_hours || 0), 0);
+    const totAmt = filtered.reduce((acc, r) => acc + Number(r.subtotal_ot_amount || 0), 0);
+
+    const elW = document.getElementById('otSubStatWorkers');
+    const elOW = document.getElementById('otSubStatOtWorkers');
+    const elH = document.getElementById('otSubStatHours');
+    const elA = document.getElementById('otSubStatAmount');
+    if (elW) elW.innerText = `${filtered.length} জন`;
+    if (elOW) elOW.innerText = `${otWorkers} জন`;
+    if (elH) elH.innerText = `${Number(totHrs.toFixed(1)).toLocaleString()} ঘণ্টা`;
+    if (elA) elA.innerText = `৳ ${Math.round(totAmt).toLocaleString()}`;
+
+    if (currentOtSubMode === 'all_months') {
+        renderMonthlyOtSubtotalAllMonths(filtered);
+    } else {
+        renderMonthlyOtSubtotalDaily(filtered);
+    }
+    renderOtSubSectionSummary(filtered);
+}
+
+function resetMonthlyOtSubtotalFilter() {
+    const s = document.getElementById('otSubSearch');
+    const sec = document.getElementById('otSubSectionFilter');
+    const chk = document.getElementById('otSubOnlyWithOt');
+    if (s) s.value = '';
+    if (sec) sec.value = '';
+    if (chk) chk.checked = false;
+    filterMonthlyOtSubtotalTable();
+}
+
+function renderMonthlyOtSubtotalDaily(records) {
+    const thead = document.getElementById('otSubtotalTableHead');
+    const tbody = document.getElementById('otSubtotalTableBody');
+    const tfoot = document.getElementById('otSubtotalTableFoot');
+    if (!thead || !tbody || !currentOtSubData) return;
+
+    const dayHeaders = currentOtSubData.day_headers || [];
+    const numDays = dayHeaders.length;
+    const monthLabel = currentOtSubData.month || currentOtSubMonth;
+
+    let headHtml = '<tr style="background:#1e293b; color:white; font-weight:bold;">';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 3px;">SL</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 4px;">Card</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 6px; text-align:left; min-width:130px;">Name</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 4px;">Section</th>';
+    dayHeaders.forEach(dh => {
+        const bg = dh.is_friday ? 'background:#92400e; color:#fef3c7;' : '';
+        headHtml += `<th style="border:1px solid #475569; padding:4px 2px; min-width:22px; font-size:10px; ${bg}" title="${dh.date}${dh.is_friday ? ' (শুক্রবার)' : ''}">${dh.day}</th>`;
+    });
+    headHtml += '<th style="border:1px solid #475569; padding:5px 4px; background:#0f172a;">OT দিন</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 5px; background:#c2410c; color:white;">মাসিক OT সাবটোটাল (ঘণ্টা)</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 4px; background:#334155;">OT রেট</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:5px 6px; background:#92400e; color:#fef3c7;">মাসিক OT টাকা</th>';
+    headHtml += '</tr>';
+    thead.innerHTML = headHtml;
+
+    if (!records.length) {
+        tbody.innerHTML = `<tr><td colspan="${numDays + 8}" style="padding:25px; color:#64748b; text-align:center;">ফিল্টারের সাথে কোনো ওয়ার্কার পাওয়া যায়নি।</td></tr>`;
+        if (tfoot) tfoot.innerHTML = '';
+        return;
+    }
+
+    const dayTotals = new Array(numDays).fill(0);
+    let totOtDays = 0, totHrs = 0, totAmt = 0;
+    let bodyHtml = '';
+
+    records.forEach((r, idx) => {
+        const subH = Number(r.subtotal_ot_hours || 0);
+        const subTk = Number(r.subtotal_ot_amount || 0);
+        totOtDays += Number(r.ot_days_count || 0);
+        totHrs += subH;
+        totAmt += subTk;
+
+        bodyHtml += `<tr style="border-bottom:1px solid #cbd5e1; ${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 2px;">${idx + 1}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 3px; font-weight:bold;">${r.card_no}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:left; white-space:nowrap;">
+            <a href="javascript:void(0)" onclick="openIndividualMonthlyAttModal('${r.card_no}', '${monthLabel}')" style="color:#1d4ed8; text-decoration:none; font-weight:600;" title="পুরো মাসের বিস্তারিত দেখুন">${r.name}</a>
+        </td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 4px; font-size:10.5px;">${r.section}</td>`;
+
+        const dList = r.daily_ot || [];
+        for (let i = 0; i < numDays; i++) {
+            const hv = Number(dList[i] || 0);
+            dayTotals[i] += hv;
+            const isFri = dayHeaders[i] && dayHeaders[i].is_friday;
+            let cellStyle = isFri ? 'background:#fefce8; color:#a16207;' : 'color:#94a3b8;';
+            if (hv > 0) cellStyle = 'background:#fff7ed; color:#c2410c; font-weight:bold;';
+            bodyHtml += `<td style="border:1px solid #cbd5e1; padding:3px 2px; font-size:10.5px; ${cellStyle}">${hv > 0 ? hv : '·'}</td>`;
+        }
+
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 3px; font-weight:600;">${r.ot_days_count || 0}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 5px; font-weight:bold; color:#c2410c; background:#ffedd5; font-size:12px;">${subH > 0 ? subH : 0}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 4px; font-size:10.5px;">${r.is_ot_exempt ? '-' : Number(r.ot_rate || 0).toFixed(2)}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:4px 6px; font-weight:bold; color:#92400e; background:#fef9c3; white-space:nowrap;">৳ ${Math.round(subTk).toLocaleString()}</td>`;
+        bodyHtml += '</tr>';
+    });
+
+    tbody.innerHTML = bodyHtml;
+
+    if (tfoot) {
+        let footHtml = '<tr style="background:#e2e8f0; font-weight:bold; border-top:2px solid #64748b;">';
+        footHtml += `<td colspan="4" style="border:1px solid #94a3b8; padding:6px 8px; text-align:right;">সর্বমোট (Grand Subtotal — ${records.length} জন):</td>`;
+        for (let i = 0; i < numDays; i++) {
+            const dv = Number(dayTotals[i].toFixed(1));
+            footHtml += `<td style="border:1px solid #94a3b8; padding:4px 2px; font-size:10px; color:${dv > 0 ? '#9a3412' : '#64748b'};">${dv > 0 ? dv : 0}</td>`;
+        }
+        footHtml += `<td style="border:1px solid #94a3b8; padding:5px 3px;">${totOtDays}</td>`;
+        footHtml += `<td style="border:1px solid #94a3b8; padding:5px 6px; color:#c2410c; background:#fed7aa; font-size:12.5px;">${Number(totHrs.toFixed(1)).toLocaleString()} ঘণ্টা</td>`;
+        footHtml += `<td style="border:1px solid #94a3b8; padding:5px 4px;">-</td>`;
+        footHtml += `<td style="border:1px solid #94a3b8; padding:5px 6px; color:#92400e; background:#fef08a; font-size:12.5px; white-space:nowrap;">৳ ${Math.round(totAmt).toLocaleString()}</td>`;
+        footHtml += '</tr>';
+        tfoot.innerHTML = footHtml;
+    }
+}
+
+function renderMonthlyOtSubtotalAllMonths(records) {
+    const thead = document.getElementById('otSubtotalTableHead');
+    const tbody = document.getElementById('otSubtotalTableBody');
+    const tfoot = document.getElementById('otSubtotalTableFoot');
+    if (!thead || !tbody || !currentOtSubData) return;
+
+    const months = currentOtSubData.months || [];
+
+    let headHtml = '<tr style="background:#1e293b; color:white; font-weight:bold;">';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 4px;">SL</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 5px;">Card No</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 8px; text-align:left; min-width:150px;">Employee Name</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 6px;">Section</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 5px;">OT রেট</th>';
+    months.forEach(m => {
+        headHtml += `<th style="border:1px solid #475569; padding:6px 5px; white-space:nowrap;">${m.short}<br><span style="font-size:9.5px; font-weight:normal; color:#cbd5e1;">(ঘণ্টা)</span></th>`;
+    });
+    headHtml += '<th style="border:1px solid #475569; padding:6px 6px; background:#c2410c; color:white;">মোট OT সাবটোটাল (ঘণ্টা)</th>';
+    headHtml += '<th style="border:1px solid #475569; padding:6px 6px; background:#92400e; color:#fef3c7;">মোট OT টাকা (আনুমানিক)</th>';
+    headHtml += '</tr>';
+    thead.innerHTML = headHtml;
+
+    if (!records.length) {
+        tbody.innerHTML = `<tr><td colspan="${months.length + 7}" style="padding:25px; color:#64748b; text-align:center;">ফিল্টারের সাথে কোনো ওয়ার্কার পাওয়া যায়নি।</td></tr>`;
+        if (tfoot) tfoot.innerHTML = '';
+        return;
+    }
+
+    const mTotals = {};
+    months.forEach(m => { mTotals[m.ym] = 0; });
+    let grandHrs = 0, grandAmt = 0;
+    let bodyHtml = '';
+
+    records.forEach((r, idx) => {
+        const subH = Number(r.subtotal_ot_hours || 0);
+        const subTk = Number(r.subtotal_ot_amount || 0);
+        grandHrs += subH;
+        grandAmt += subTk;
+
+        bodyHtml += `<tr style="border-bottom:1px solid #cbd5e1; ${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 3px;">${idx + 1}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 4px; font-weight:bold;">${r.card_no}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:left; font-weight:600; color:#0f172a;">${r.name}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 5px; font-size:11px;">${r.section}</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 4px;">${r.is_ot_exempt ? '-' : Number(r.ot_rate || 0).toFixed(2)}</td>`;
+
+        months.forEach(m => {
+            const hv = Number((r.monthly_ot && r.monthly_ot[m.ym]) || 0);
+            mTotals[m.ym] += hv;
+            const style = hv > 0 ? 'background:#fff7ed; color:#c2410c; font-weight:bold; cursor:pointer;' : 'color:#94a3b8;';
+            const clickAttr = hv > 0 ? `onclick="openIndividualMonthlyAttModal('${r.card_no}', '${m.label}')" title="${m.label} মাসের বিস্তারিত দেখুন"` : '';
+            bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 4px; ${style}" ${clickAttr}>${hv > 0 ? hv : '০'}</td>`;
+        });
+
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:bold; color:#c2410c; background:#ffedd5; font-size:12px;">${subH} ঘণ্টা</td>`;
+        bodyHtml += `<td style="border:1px solid #cbd5e1; padding:5px 6px; font-weight:bold; color:#92400e; background:#fef9c3; white-space:nowrap;">৳ ${Math.round(subTk).toLocaleString()}</td>`;
+        bodyHtml += '</tr>';
+    });
+
+    tbody.innerHTML = bodyHtml;
+
+    if (tfoot) {
+        let footHtml = '<tr style="background:#e2e8f0; font-weight:bold; border-top:2px solid #64748b;">';
+        footHtml += `<td colspan="5" style="border:1px solid #94a3b8; padding:7px 8px; text-align:right;">সর্বমোট (Grand Subtotal — ${records.length} জন):</td>`;
+        months.forEach(m => {
+            const mv = Number((mTotals[m.ym] || 0).toFixed(1));
+            footHtml += `<td style="border:1px solid #94a3b8; padding:6px 4px; color:#9a3412;">${mv.toLocaleString()}</td>`;
+        });
+        footHtml += `<td style="border:1px solid #94a3b8; padding:6px 6px; color:#c2410c; background:#fed7aa; font-size:12.5px;">${Number(grandHrs.toFixed(1)).toLocaleString()} ঘণ্টা</td>`;
+        footHtml += `<td style="border:1px solid #94a3b8; padding:6px 6px; color:#92400e; background:#fef08a; font-size:12.5px; white-space:nowrap;">৳ ${Math.round(grandAmt).toLocaleString()}</td>`;
+        footHtml += '</tr>';
+        tfoot.innerHTML = footHtml;
+    }
+}
+
+function renderOtSubSectionSummary(records) {
+    const tbody = document.getElementById('otSubSectionSummaryBody');
+    const tfoot = document.getElementById('otSubSectionSummaryFoot');
+    if (!tbody) return;
+
+    const secOrder = ['Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Factory staff', 'Head Office'];
+    const map = {};
+    records.forEach(r => {
+        const s = (r.section || 'Production').trim();
+        if (!map[s]) map[s] = { section: s, workers: 0, otWorkers: 0, hrs: 0, amt: 0 };
+        map[s].workers += 1;
+        const h = Number(r.subtotal_ot_hours || 0);
+        if (h > 0) map[s].otWorkers += 1;
+        map[s].hrs += h;
+        map[s].amt += Number(r.subtotal_ot_amount || 0);
+    });
+
+    const list = Object.values(map).sort((a, b) => {
+        const ia = secOrder.indexOf(a.section);
+        const ib = secOrder.indexOf(b.section);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.section.localeCompare(b.section);
+    });
+
+    let totW = 0, totOW = 0, totH = 0, totA = 0;
+    tbody.innerHTML = list.map((ss, i) => {
+        totW += ss.workers;
+        totOW += ss.otWorkers;
+        totH += ss.hrs;
+        totA += ss.amt;
+        return `
+            <tr style="${i % 2 === 1 ? 'background:#f8fafc;' : ''}">
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:left; font-weight:600;">${ss.section}</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 6px;">${ss.workers} জন</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 6px; color:#047857; font-weight:600;">${ss.otWorkers} জন</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 6px; color:#c2410c; font-weight:bold;">${Number(ss.hrs.toFixed(1)).toLocaleString()} ঘণ্টা</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; color:#92400e; font-weight:bold; background:#fefce8;">৳ ${Math.round(ss.amt).toLocaleString()}</td>
+            </tr>
+        `;
+    }).join('');
+
+    if (tfoot) {
+        tfoot.innerHTML = `
+            <tr style="background:#e2e8f0; border-top:2px solid #64748b;">
+                <td style="border:1px solid #94a3b8; padding:6px 8px; text-align:left;">সর্বমোট (Grand Total)</td>
+                <td style="border:1px solid #94a3b8; padding:6px 6px;">${totW} জন</td>
+                <td style="border:1px solid #94a3b8; padding:6px 6px; color:#047857;">${totOW} জন</td>
+                <td style="border:1px solid #94a3b8; padding:6px 6px; color:#c2410c;">${Number(totH.toFixed(1)).toLocaleString()} ঘণ্টা</td>
+                <td style="border:1px solid #94a3b8; padding:6px 8px; color:#92400e; background:#fef08a;">৳ ${Math.round(totA).toLocaleString()}</td>
+            </tr>
+        `;
+    }
+}
+
+function exportMonthlyOtSubtotalExcel() {
+    const sel = document.getElementById('otSubMonthSelect');
+    const secSel = document.getElementById('otSubSectionFilter');
+    const m = (sel && sel.value) ? sel.value : (currentOtSubMonth || '');
+    const sec = (secSel && secSel.value) ? secSel.value : '';
+    const qs = new URLSearchParams();
+    if (m) qs.set('month', m);
+    if (sec) qs.set('section', sec);
+    window.location.href = `/api/monthly-ot-subtotal/export-excel?${qs.toString()}`;
 }
 
 

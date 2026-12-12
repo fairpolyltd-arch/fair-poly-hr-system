@@ -3426,6 +3426,15 @@ def get_monthly_attendance():
         w_pts = card_punches.get(card, [])
         ld = get_employee_leave_dates(row[9], row[10], row[11], row[12], row[13])
         stats = calc_single_worker_month(card, year, month, w_pts, is_ho=is_ho, leave_dates=ld, section=sec, designation=desig, manual_map=month_manual_map.get(card, {}))
+        basic_val = round((gross - 2450.0) / 1.5, 2)
+        if is_exempt_from_ot(sec, desig, card):
+            stats['ot_rate'] = 0.0
+            stats['ot_amount'] = 0.0
+            stats['is_ot_exempt'] = True
+        else:
+            stats['ot_rate'] = round(basic_val / 104.0, 2)
+            stats['ot_amount'] = round(float(stats['total_ot_hours']) * stats['ot_rate'], 2)
+            stats['is_ot_exempt'] = False
         
         return jsonify({
             'success': True,
@@ -3645,6 +3654,594 @@ def sync_payroll_from_attendance():
             'count': len(updated_records),
             'records': updated_records
         })
+
+
+# =====================================================================
+# MONTHLY WORKER-WISE OT SUBTOTAL API & EXCEL EXPORT
+# =====================================================================
+
+def _get_available_ot_months():
+    """Return sorted (newest-first) list of 'Month YYYY' strings from biometric_punches + manual_attendance."""
+    ym_set = set()
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        for r in cur.execute("SELECT DISTINCT substr(punch_date, 1, 7) FROM biometric_punches WHERE punch_date IS NOT NULL").fetchall():
+            if r[0] and len(r[0]) == 7:
+                ym_set.add(r[0])
+        for r in cur.execute("SELECT DISTINCT substr(att_date, 1, 7) FROM manual_attendance WHERE att_date IS NOT NULL").fetchall():
+            if r[0] and len(r[0]) == 7:
+                ym_set.add(r[0])
+        conn.close()
+    except Exception as e:
+        print("Error collecting OT months:", e)
+    ym_set.add(datetime.now().strftime('%Y-%m'))
+    months_desc = []
+    for ym_val in sorted(ym_set, reverse=True):
+        try:
+            dt = datetime.strptime(ym_val, '%Y-%m')
+            months_desc.append({
+                'ym': ym_val,
+                'year': dt.year,
+                'month': dt.month,
+                'label': dt.strftime('%B %Y'),
+                'short': dt.strftime('%b %y')
+            })
+        except Exception:
+            pass
+    return months_desc
+
+
+def _calc_worker_ot_rate(gross, section, designation, card):
+    basic = round((float(gross or 12500.0) - 2450.0) / 1.5, 2)
+    if is_exempt_from_ot(section, designation, card):
+        return basic, 0.0, True
+    return basic, round(basic / 104.0, 2), False
+
+
+def _build_monthly_ot_subtotal_single(year, month):
+    """Build single-month day-by-day (1..31) OT subtotal report for every worker + section subtotals."""
+    _, num_days = calendar.monthrange(year, month)
+    month_str = datetime(year, month, 1).strftime('%B %Y')
+    ym_str = f"{year:04d}-{month:02d}"
+
+    card_punches, _ = get_month_punches_all(year, month)
+    month_manual_map = get_month_manual_attendance_map(year, month)
+    ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT emp_id_en, name_en, name_bn, designation_en, designation_bn, section_en, grade, gross_salary,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC
+    """)
+    db_emps = cur.fetchall()
+    conn.close()
+
+    day_headers = []
+    for d in range(1, num_days + 1):
+        dt = datetime(year, month, d).date()
+        day_headers.append({
+            'day': d,
+            'date': dt.strftime('%Y-%m-%d'),
+            'is_friday': (dt.weekday() == 4)
+        })
+
+    day_totals = [0.0] * num_days
+    records = []
+    sec_map = {}
+    grand_ot_hours = 0.0
+    grand_ot_amount = 0.0
+    ot_worker_count = 0
+
+    for row in db_emps:
+        card = str(row[0]).strip()
+        name = row[1] or row[2] or f"Employee {card}"
+        desig = row[3] or row[4] or 'Worker'
+        sec = row[5] or 'Production'
+        gross = float(row[7]) if row[7] else 12500.0
+        basic, ot_rate, is_exempt = _calc_worker_ot_rate(gross, sec, desig, card)
+
+        is_ho = card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower()
+        w_pts = card_punches.get(card, [])
+        ld = get_employee_leave_dates(row[8], row[9], row[10], row[11], row[12])
+        st = calc_single_worker_month(
+            card, year, month, w_pts,
+            is_ho=is_ho, leave_dates=ld, section=sec, designation=desig,
+            manual_map=month_manual_map.get(card, {})
+        )
+
+        daily_ot = []
+        ot_days_cnt = 0
+        for idx, dl in enumerate(st['day_logs']):
+            h = 0.0 if is_exempt else round(float(dl.get('ot_hours') or 0), 1)
+            daily_ot.append(h)
+            if h > 0:
+                ot_days_cnt += 1
+                day_totals[idx] = round(day_totals[idx] + h, 1)
+
+        sub_hrs = 0.0 if is_exempt else round(sum(daily_ot), 1)
+        sub_tk = 0.0 if is_exempt else round(sub_hrs * ot_rate, 2)
+        if sub_hrs > 0:
+            ot_worker_count += 1
+
+        grand_ot_hours = round(grand_ot_hours + sub_hrs, 1)
+        grand_ot_amount = round(grand_ot_amount + sub_tk, 2)
+
+        if sec not in sec_map:
+            sec_map[sec] = {
+                'section': sec,
+                'worker_count': 0,
+                'ot_worker_count': 0,
+                'subtotal_ot_hours': 0.0,
+                'subtotal_ot_amount': 0.0
+            }
+        sec_map[sec]['worker_count'] += 1
+        if sub_hrs > 0:
+            sec_map[sec]['ot_worker_count'] += 1
+        sec_map[sec]['subtotal_ot_hours'] = round(sec_map[sec]['subtotal_ot_hours'] + sub_hrs, 1)
+        sec_map[sec]['subtotal_ot_amount'] = round(sec_map[sec]['subtotal_ot_amount'] + sub_tk, 2)
+
+        records.append({
+            'card_no': card,
+            'name': name,
+            'designation': desig,
+            'section': sec,
+            'gross': gross,
+            'basic': basic,
+            'ot_rate': ot_rate,
+            'is_ot_exempt': is_exempt,
+            'present_days': st['present_days'],
+            'ot_days_count': ot_days_cnt,
+            'daily_ot': daily_ot,
+            'subtotal_ot_hours': sub_hrs,
+            'subtotal_ot_amount': sub_tk
+        })
+
+    sec_order = ['Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Factory staff', 'Head Office']
+    section_subtotals = sorted(
+        sec_map.values(),
+        key=lambda x: (sec_order.index(x['section']) if x['section'] in sec_order else 99, x['section'])
+    )
+
+    return {
+        'month': month_str,
+        'ym': ym_str,
+        'year': year,
+        'month_num': month,
+        'num_days': num_days,
+        'day_headers': day_headers,
+        'day_totals': day_totals,
+        'records': records,
+        'section_subtotals': section_subtotals,
+        'summary': {
+            'total_workers': len(records),
+            'ot_worker_count': ot_worker_count,
+            'total_ot_hours': grand_ot_hours,
+            'total_ot_amount': grand_ot_amount
+        }
+    }
+
+
+def _build_monthly_ot_subtotal_all_months():
+    """Fast all-months worker-wise monthly OT subtotal matrix using single-query punch loading."""
+    months_desc = _get_available_ot_months()
+    months_asc = list(reversed(months_desc))  # Chronological: May 2026 .. Dec 2026
+    ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT emp_id_en, name_en, name_bn, designation_en, designation_bn, section_en, grade, gross_salary,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC
+    """)
+    db_emps = cur.fetchall()
+
+    # Load ALL biometric punches once into memory grouped by emp_pin
+    all_punches_by_pin = {}
+    for pin, ptime in cur.execute("SELECT emp_pin, punch_time FROM biometric_punches ORDER BY punch_time ASC").fetchall():
+        pk = str(pin).strip()
+        try:
+            dt = datetime.strptime(ptime, '%Y-%m-%d %H:%M:%S')
+        except Exception:
+            continue
+        if pk not in all_punches_by_pin:
+            all_punches_by_pin[pk] = []
+        all_punches_by_pin[pk].append(dt)
+
+    # Load ALL manual attendance once grouped by emp_id -> att_date
+    all_manual_by_emp = {}
+    for mr in cur.execute("SELECT * FROM manual_attendance").fetchall():
+        ek = str(mr['emp_id']).strip()
+        if ek not in all_manual_by_emp:
+            all_manual_by_emp[ek] = {}
+        all_manual_by_emp[ek][mr['att_date']] = dict(mr)
+    conn.close()
+
+    # Precompute date bounds for each month (including Sat-Thu week padding)
+    month_bounds = {}
+    for m_info in months_asc:
+        y, mo = m_info['year'], m_info['month']
+        _, nd = calendar.monthrange(y, mo)
+        start_d = datetime(y, mo, 1).date() - timedelta(days=7)
+        end_d = datetime(y, mo, nd).date() + timedelta(days=7)
+        month_bounds[m_info['ym']] = (start_d, end_d)
+
+    month_totals_hours = {m['ym']: 0.0 for m in months_asc}
+    month_totals_amount = {m['ym']: 0.0 for m in months_asc}
+    sec_map = {}
+    records = []
+    grand_ot_hours = 0.0
+    grand_ot_amount = 0.0
+    ot_worker_count = 0
+
+    for row in db_emps:
+        card = str(row[0]).strip()
+        name = row[1] or row[2] or f"Employee {card}"
+        desig = row[3] or row[4] or 'Worker'
+        sec = row[5] or 'Production'
+        gross = float(row[7]) if row[7] else 12500.0
+        basic, ot_rate, is_exempt = _calc_worker_ot_rate(gross, sec, desig, card)
+        is_ho = card in ho_cards or 'manager' in desig.lower() or 'executive' in desig.lower()
+        ld = get_employee_leave_dates(row[8], row[9], row[10], row[11], row[12])
+        emp_all_pts = all_punches_by_pin.get(card, [])
+        emp_man = all_manual_by_emp.get(card, {})
+
+        monthly_ot = {}
+        monthly_taka = {}
+        worker_total_hrs = 0.0
+        worker_total_tk = 0.0
+
+        for m_info in months_asc:
+            ym = m_info['ym']
+            if is_exempt:
+                h = 0.0
+                tk = 0.0
+            else:
+                s_d, e_d = month_bounds[ym]
+                m_pts = [p for p in emp_all_pts if s_d <= p.date() <= e_d]
+                if not m_pts and not emp_man:
+                    h = 0.0
+                else:
+                    st = calc_single_worker_month(
+                        card, m_info['year'], m_info['month'], m_pts,
+                        is_ho=is_ho, leave_dates=ld, section=sec, designation=desig,
+                        manual_map=emp_man
+                    )
+                    h = round(float(st['total_ot_hours'] or 0), 1)
+                tk = round(h * ot_rate, 2)
+
+            monthly_ot[ym] = h
+            monthly_taka[ym] = tk
+            worker_total_hrs = round(worker_total_hrs + h, 1)
+            worker_total_tk = round(worker_total_tk + tk, 2)
+            month_totals_hours[ym] = round(month_totals_hours[ym] + h, 1)
+            month_totals_amount[ym] = round(month_totals_amount[ym] + tk, 2)
+
+        if worker_total_hrs > 0:
+            ot_worker_count += 1
+        grand_ot_hours = round(grand_ot_hours + worker_total_hrs, 1)
+        grand_ot_amount = round(grand_ot_amount + worker_total_tk, 2)
+
+        if sec not in sec_map:
+            sec_map[sec] = {
+                'section': sec,
+                'worker_count': 0,
+                'ot_worker_count': 0,
+                'subtotal_ot_hours': 0.0,
+                'subtotal_ot_amount': 0.0
+            }
+        sec_map[sec]['worker_count'] += 1
+        if worker_total_hrs > 0:
+            sec_map[sec]['ot_worker_count'] += 1
+        sec_map[sec]['subtotal_ot_hours'] = round(sec_map[sec]['subtotal_ot_hours'] + worker_total_hrs, 1)
+        sec_map[sec]['subtotal_ot_amount'] = round(sec_map[sec]['subtotal_ot_amount'] + worker_total_tk, 2)
+
+        records.append({
+            'card_no': card,
+            'name': name,
+            'designation': desig,
+            'section': sec,
+            'gross': gross,
+            'basic': basic,
+            'ot_rate': ot_rate,
+            'is_ot_exempt': is_exempt,
+            'monthly_ot': monthly_ot,
+            'monthly_taka': monthly_taka,
+            'subtotal_ot_hours': worker_total_hrs,
+            'subtotal_ot_amount': worker_total_tk
+        })
+
+    sec_order = ['Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Factory staff', 'Head Office']
+    section_subtotals = sorted(
+        sec_map.values(),
+        key=lambda x: (sec_order.index(x['section']) if x['section'] in sec_order else 99, x['section'])
+    )
+
+    return {
+        'months': months_asc,
+        'month_totals_hours': month_totals_hours,
+        'month_totals_amount': month_totals_amount,
+        'records': records,
+        'section_subtotals': section_subtotals,
+        'summary': {
+            'total_workers': len(records),
+            'ot_worker_count': ot_worker_count,
+            'total_months': len(months_asc),
+            'total_ot_hours': grand_ot_hours,
+            'total_ot_amount': grand_ot_amount
+        }
+    }
+
+
+@app.route('/api/monthly-ot-subtotal', methods=['GET'])
+def api_monthly_ot_subtotal():
+    mode = request.args.get('mode', 'daily').strip().lower()
+    month_arg = request.args.get('month', '').strip()
+    avail_months_info = _get_available_ot_months()
+    avail_months = [m['label'] for m in avail_months_info]
+
+    if mode == 'all_months':
+        all_data = _build_monthly_ot_subtotal_all_months()
+        return jsonify({
+            'success': True,
+            'mode': 'all_months',
+            'available_months': avail_months,
+            **all_data
+        })
+
+    if not month_arg and avail_months:
+        month_arg = avail_months[0]
+    year, month, _, _ = parse_month_param(month_arg)
+    single_data = _build_monthly_ot_subtotal_single(year, month)
+    return jsonify({
+        'success': True,
+        'mode': 'daily',
+        'available_months': avail_months,
+        **single_data
+    })
+
+
+@app.route('/api/monthly-ot-subtotal/export-excel', methods=['GET'])
+def api_export_monthly_ot_subtotal_excel():
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    month_arg = request.args.get('month', '').strip()
+    section_filter = request.args.get('section', '').strip()
+    only_eligible = request.args.get('only_eligible', '0').strip() in ('1', 'true', 'yes')
+
+    avail_months_info = _get_available_ot_months()
+    if not month_arg and avail_months_info:
+        month_arg = avail_months_info[0]['label']
+    year, month, _, _ = parse_month_param(month_arg)
+
+    single = _build_monthly_ot_subtotal_single(year, month)
+    all_m = _build_monthly_ot_subtotal_all_months()
+
+    def _keep(rec):
+        if only_eligible and rec.get('is_ot_exempt'):
+            return False
+        if section_filter and rec.get('section', '').strip() != section_filter:
+            return False
+        return True
+
+    single_recs = [r for r in single['records'] if _keep(r)]
+    all_recs = [r for r in all_m['records'] if _keep(r)]
+
+    wb = openpyxl.Workbook()
+    thin = Side(border_style="thin", color="94A3B8")
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    hdr_font = Font(bold=True, color="FFFFFF", size=10)
+    fri_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    sub_fill = PatternFill(start_color="FFF7ED", end_color="FFF7ED", fill_type="solid")
+    tot_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    sec_fill = PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid")
+    center_al = Alignment(horizontal="center", vertical="center")
+    left_al = Alignment(horizontal="left", vertical="center")
+    right_al = Alignment(horizontal="right", vertical="center")
+
+    # ---- SHEET 1: Day-wise Monthly OT Subtotal ----
+    ws1 = wb.active
+    ws1.title = f"OT_{single['ym']}"
+    num_days = single['num_days']
+    total_cols1 = 4 + num_days + 4  # SL, Card, Name, Section + days + OT Days, Subtotal Hrs, Rate, Subtotal Tk
+
+    ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols1)
+    ws1.cell(1, 1, "FAIR POLY LTD. — MONTHLY WORKER-WISE OVERTIME (OT) SUBTOTAL REGISTER").font = Font(bold=True, size=14)
+    ws1.cell(1, 1).alignment = center_al
+
+    ws1.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols1)
+    subtitle1 = f"Month: {single['month']}" + (f" | Section: {section_filter}" if section_filter else " | All Sections")
+    ws1.cell(2, 1, subtitle1).font = Font(bold=True, size=11, color="C2410C")
+    ws1.cell(2, 1).alignment = center_al
+
+    headers1 = ['SL', 'Card No', 'Employee Name', 'Section'] + [str(d['day']) for d in single['day_headers']] + ['OT Days', 'OT Subtotal (Hrs)', 'OT Rate', 'OT Subtotal (Tk)']
+    for c_idx, h_val in enumerate(headers1, 1):
+        cell = ws1.cell(4, c_idx, h_val)
+        cell.font = hdr_font
+        cell.fill = hdr_fill
+        cell.alignment = center_al
+        cell.border = border_all
+
+    cur_row = 5
+    day_sums = [0.0] * num_days
+    sum_ot_days = 0
+    sum_hrs = 0.0
+    sum_tk = 0.0
+
+    for idx, r in enumerate(single_recs, 1):
+        ws1.cell(cur_row, 1, idx).alignment = center_al
+        ws1.cell(cur_row, 2, r['card_no']).alignment = center_al
+        ws1.cell(cur_row, 3, r['name']).alignment = left_al
+        ws1.cell(cur_row, 4, r['section']).alignment = center_al
+        for d_i, h_val in enumerate(r['daily_ot']):
+            c = ws1.cell(cur_row, 5 + d_i, h_val if h_val > 0 else "")
+            c.alignment = center_al
+            if single['day_headers'][d_i]['is_friday']:
+                c.fill = fri_fill
+            day_sums[d_i] = round(day_sums[d_i] + h_val, 1)
+
+        c_days = ws1.cell(cur_row, 5 + num_days, r['ot_days_count'])
+        c_days.alignment = center_al
+        c_hrs = ws1.cell(cur_row, 6 + num_days, r['subtotal_ot_hours'])
+        c_hrs.alignment = center_al
+        c_hrs.font = Font(bold=True, color="C2410C")
+        c_hrs.fill = sub_fill
+        c_rate = ws1.cell(cur_row, 7 + num_days, r['ot_rate'])
+        c_rate.alignment = right_al
+        c_tk = ws1.cell(cur_row, 8 + num_days, round(r['subtotal_ot_amount']))
+        c_tk.alignment = right_al
+        c_tk.font = Font(bold=True, color="92400E")
+        c_tk.fill = sub_fill
+
+        for ci in range(1, total_cols1 + 1):
+            ws1.cell(cur_row, ci).border = border_all
+
+        sum_ot_days += r['ot_days_count']
+        sum_hrs = round(sum_hrs + r['subtotal_ot_hours'], 1)
+        sum_tk = round(sum_tk + r['subtotal_ot_amount'], 2)
+        cur_row += 1
+
+    # Grand Total row
+    ws1.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=4)
+    ws1.cell(cur_row, 1, f"GRAND TOTAL ({len(single_recs)} Workers)").alignment = right_al
+    for d_i, ds in enumerate(day_sums):
+        c = ws1.cell(cur_row, 5 + d_i, ds if ds > 0 else 0)
+        c.alignment = center_al
+    ws1.cell(cur_row, 5 + num_days, sum_ot_days).alignment = center_al
+    ws1.cell(cur_row, 6 + num_days, sum_hrs).alignment = center_al
+    ws1.cell(cur_row, 7 + num_days, "-").alignment = center_al
+    ws1.cell(cur_row, 8 + num_days, round(sum_tk)).alignment = right_al
+    for ci in range(1, total_cols1 + 1):
+        c = ws1.cell(cur_row, ci)
+        c.font = Font(bold=True, size=10)
+        c.fill = tot_fill
+        c.border = border_all
+
+    # Column widths for Sheet 1
+    ws1.column_dimensions['A'].width = 5
+    ws1.column_dimensions['B'].width = 9
+    ws1.column_dimensions['C'].width = 26
+    ws1.column_dimensions['D'].width = 14
+    for d_i in range(num_days):
+        ws1.column_dimensions[get_column_letter(5 + d_i)].width = 4.5
+    ws1.column_dimensions[get_column_letter(5 + num_days)].width = 9
+    ws1.column_dimensions[get_column_letter(6 + num_days)].width = 16
+    ws1.column_dimensions[get_column_letter(7 + num_days)].width = 10
+    ws1.column_dimensions[get_column_letter(8 + num_days)].width = 16
+
+    # ---- SHEET 2: All-Months Worker OT Subtotal Matrix ----
+    ws2 = wb.create_sheet(title="All_Months_OT_Subtotal")
+    m_list = all_m['months']
+    total_cols2 = 6 + len(m_list) + 2  # SL, Card, Name, Designation, Section, OT Rate + months + Total Hrs, Total Tk
+
+    ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols2)
+    ws2.cell(1, 1, "FAIR POLY LTD. — ALL MONTHS WORKER-WISE OT SUBTOTAL SUMMARY").font = Font(bold=True, size=14)
+    ws2.cell(1, 1).alignment = center_al
+
+    headers2 = ['SL', 'Card No', 'Employee Name', 'Designation', 'Section', 'OT Rate'] + [m['label'] for m in m_list] + ['Grand Subtotal (Hrs)', 'Grand Subtotal (Tk)']
+    for c_idx, h_val in enumerate(headers2, 1):
+        cell = ws2.cell(3, c_idx, h_val)
+        cell.font = hdr_font
+        cell.fill = hdr_fill
+        cell.alignment = center_al
+        cell.border = border_all
+
+    r2 = 4
+    m_col_sums = {m['ym']: 0.0 for m in m_list}
+    tot2_hrs = 0.0
+    tot2_tk = 0.0
+    for idx, r in enumerate(all_recs, 1):
+        ws2.cell(r2, 1, idx).alignment = center_al
+        ws2.cell(r2, 2, r['card_no']).alignment = center_al
+        ws2.cell(r2, 3, r['name']).alignment = left_al
+        ws2.cell(r2, 4, r['designation']).alignment = left_al
+        ws2.cell(r2, 5, r['section']).alignment = center_al
+        ws2.cell(r2, 6, r['ot_rate']).alignment = right_al
+        for mi, m_info in enumerate(m_list):
+            ym = m_info['ym']
+            hv = float(r['monthly_ot'].get(ym, 0) or 0)
+            c = ws2.cell(r2, 7 + mi, hv if hv > 0 else 0)
+            c.alignment = center_al
+            m_col_sums[ym] = round(m_col_sums[ym] + hv, 1)
+
+        ch = ws2.cell(r2, 7 + len(m_list), r['subtotal_ot_hours'])
+        ch.alignment = center_al
+        ch.font = Font(bold=True, color="C2410C")
+        ch.fill = sub_fill
+        ct = ws2.cell(r2, 8 + len(m_list), round(r['subtotal_ot_amount']))
+        ct.alignment = right_al
+        ct.font = Font(bold=True, color="92400E")
+        ct.fill = sub_fill
+
+        for ci in range(1, total_cols2 + 1):
+            ws2.cell(r2, ci).border = border_all
+
+        tot2_hrs = round(tot2_hrs + r['subtotal_ot_hours'], 1)
+        tot2_tk = round(tot2_tk + r['subtotal_ot_amount'], 2)
+        r2 += 1
+
+    ws2.merge_cells(start_row=r2, start_column=1, end_row=r2, end_column=6)
+    ws2.cell(r2, 1, f"GRAND TOTAL ({len(all_recs)} Workers)").alignment = right_al
+    for mi, m_info in enumerate(m_list):
+        ws2.cell(r2, 7 + mi, m_col_sums[m_info['ym']]).alignment = center_al
+    ws2.cell(r2, 7 + len(m_list), tot2_hrs).alignment = center_al
+    ws2.cell(r2, 8 + len(m_list), round(tot2_tk)).alignment = right_al
+    for ci in range(1, total_cols2 + 1):
+        c = ws2.cell(r2, ci)
+        c.font = Font(bold=True, size=10)
+        c.fill = tot_fill
+        c.border = border_all
+
+    # Section Subtotal Summary block below Sheet 2
+    r2 += 2
+    ws2.merge_cells(start_row=r2, start_column=1, end_row=r2, end_column=5)
+    ws2.cell(r2, 1, "SECTION-WISE OT SUBTOTAL SUMMARY (ALL MONTHS)").font = Font(bold=True, size=11)
+    ws2.cell(r2, 1).fill = sec_fill
+    r2 += 1
+    for ci, sh in enumerate(['Section', 'Total Workers', 'OT Workers', 'Subtotal OT (Hrs)', 'Subtotal OT (Tk)'], 1):
+        c = ws2.cell(r2, ci, sh)
+        c.font = hdr_font
+        c.fill = hdr_fill
+        c.alignment = center_al
+        c.border = border_all
+    r2 += 1
+    for ss in all_m['section_subtotals']:
+        ws2.cell(r2, 1, ss['section']).alignment = left_al
+        ws2.cell(r2, 2, ss['worker_count']).alignment = center_al
+        ws2.cell(r2, 3, ss['ot_worker_count']).alignment = center_al
+        ws2.cell(r2, 4, ss['subtotal_ot_hours']).alignment = center_al
+        ws2.cell(r2, 5, round(ss['subtotal_ot_amount'])).alignment = right_al
+        for ci in range(1, 6):
+            ws2.cell(r2, ci).border = border_all
+        r2 += 1
+
+    ws2.column_dimensions['A'].width = 6
+    ws2.column_dimensions['B'].width = 10
+    ws2.column_dimensions['C'].width = 26
+    ws2.column_dimensions['D'].width = 18
+    ws2.column_dimensions['E'].width = 14
+    ws2.column_dimensions['F'].width = 10
+    for mi in range(len(m_list)):
+        ws2.column_dimensions[get_column_letter(7 + mi)].width = 14
+    ws2.column_dimensions[get_column_letter(7 + len(m_list))].width = 18
+    ws2.column_dimensions[get_column_letter(8 + len(m_list))].width = 18
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"FairPoly_Monthly_OT_Subtotal_{single['ym']}.xlsx"
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=fname,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
 
 def open_browser(port=5050):
     try:
