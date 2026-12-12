@@ -4243,6 +4243,498 @@ def api_export_monthly_ot_subtotal_excel():
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
+
+# =====================================================================
+# EXECUTIVE HR MONITORING DASHBOARD & 3-MONTH TOP 10 CLEAN WORKERS API
+# =====================================================================
+
+def _build_dashboard_summary():
+    now_dt = datetime.now()
+    today_d = now_dt.date()
+    today_str = today_d.strftime('%Y-%m-%d')
+    weekday_bn = ['সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার', 'রবিবার']
+    today_wd_bn = weekday_bn[today_d.weekday()]
+
+    device_ip, device_port = get_zk_device_config()
+    total_saved_punches, latest_saved_punch, total_saved_days = get_biometric_db_stats()
+    pending_ids = _get_pending_transfer_ids()
+    device_online = bool(device_att_cache.get('device_online', False))
+
+    ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
+
+    # Determine current month, previous month, and last 3 completed months
+    cur_y, cur_m = today_d.year, today_d.month
+    prev_m_dt = datetime(cur_y, cur_m, 1) - timedelta(days=1)
+    prev_y, prev_m = prev_m_dt.year, prev_m_dt.month
+
+    completed_3m = []
+    ref_dt = datetime(cur_y, cur_m, 1)
+    for _ in range(3):
+        ref_dt = ref_dt - timedelta(days=1)
+        completed_3m.append((ref_dt.year, ref_dt.month))
+        ref_dt = datetime(ref_dt.year, ref_dt.month, 1)
+    completed_3m.reverse()  # Chronological, e.g. [(2026,9), (2026,10), (2026,11)]
+
+    # Earliest date we need punches for (start of 3-month window - 7 days padding)
+    earliest_y, earliest_m = completed_3m[0]
+    punch_start_d = datetime(earliest_y, earliest_m, 1).date() - timedelta(days=7)
+    punch_end_d = today_d + timedelta(days=2)
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""
+        SELECT id, emp_id_en, name_en, name_bn, designation_en, designation_bn, section_en, grade, gross_salary,
+               worker_photo, nid_no, father_bn, father_en,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC
+    """)
+    db_emps = cur.fetchall()
+
+    # Load all biometric punches in window once
+    punches_by_pin = {}
+    recent_pin_counts = {}
+    recent_pin_latest = {}
+    recent_cutoff = (today_d - timedelta(days=14)).strftime('%Y-%m-%d')
+    for pin, ptime, pdate in cur.execute("""
+        SELECT emp_pin, punch_time, punch_date
+        FROM biometric_punches
+        WHERE punch_date >= ? AND punch_date <= ?
+        ORDER BY punch_time ASC
+    """, (punch_start_d.strftime('%Y-%m-%d'), punch_end_d.strftime('%Y-%m-%d'))).fetchall():
+        pk = str(pin).strip()
+        try:
+            dt = datetime.strptime(ptime, '%Y-%m-%d %H:%M:%S')
+        except Exception:
+            continue
+        if pk not in punches_by_pin:
+            punches_by_pin[pk] = []
+        punches_by_pin[pk].append(dt)
+        if pdate and pdate >= recent_cutoff:
+            recent_pin_counts[pk] = recent_pin_counts.get(pk, 0) + 1
+            recent_pin_latest[pk] = ptime
+
+    # Load all manual attendance once
+    manual_by_emp = {}
+    for mr in cur.execute("SELECT * FROM manual_attendance").fetchall():
+        ek = str(mr['emp_id']).strip()
+        if ek not in manual_by_emp:
+            manual_by_emp[ek] = {}
+        manual_by_emp[ek][mr['att_date']] = dict(mr)
+
+    # Latest payroll snapshot
+    payroll_snap = {
+        'month': '',
+        'employee_count': 0,
+        'total_gross': 0.0,
+        'total_net': 0.0,
+        'total_ot_amount': 0.0,
+        'total_deduction': 0.0,
+        'total_payable': 0.0
+    }
+    try:
+        pm_rows = cur.execute("""
+            SELECT month_str, COUNT(*) as cnt,
+                   COALESCE(SUM(gross), 0) as s_gross,
+                   COALESCE(SUM(net_salary), 0) as s_net,
+                   COALESCE(SUM(ot_amount), 0) as s_ot,
+                   COALESCE(SUM(absent_deduction), 0) as s_ded
+            FROM payroll_records
+            GROUP BY month_str
+        """).fetchall()
+        if pm_rows:
+            def _pm_sort_key(r):
+                try:
+                    return datetime.strptime(r['month_str'], '%B %Y')
+                except Exception:
+                    return datetime(2000, 1, 1)
+            latest_pm = max(pm_rows, key=_pm_sort_key)
+            payroll_snap = {
+                'month': latest_pm['month_str'],
+                'employee_count': int(latest_pm['cnt']),
+                'total_gross': round(float(latest_pm['s_gross']), 2),
+                'total_net': round(float(latest_pm['s_net']), 2),
+                'total_ot_amount': round(float(latest_pm['s_ot']), 2),
+                'total_deduction': round(float(latest_pm['s_ded']), 2),
+                'total_payable': round(float(latest_pm['s_net']) + float(latest_pm['s_ot']), 2)
+            }
+    except Exception as e:
+        print("Dashboard payroll snap error:", e)
+
+    conn.close()
+
+    # Prepare employee metadata + compliance alerts
+    emp_cards_set = set()
+    missing_photo_list = []
+    missing_info_list = []
+    sec_map = {}
+
+    # 7-day trend dates (last 7 days ending today)
+    trend_dates = [today_d - timedelta(days=i) for i in range(6, -1, -1)]
+    trend_map = {}
+    for td in trend_dates:
+        td_s = td.strftime('%Y-%m-%d')
+        trend_map[td_s] = {
+            'date': td_s,
+            'label_short': td.strftime('%d %b'),
+            'weekday_bn': weekday_bn[td.weekday()],
+            'is_friday': (td.weekday() == 4),
+            'present': 0,
+            'late': 0,
+            'absent': 0,
+            'night_pending': 0,
+            'ot_hours': 0.0,
+            'punches': 0
+        }
+
+    # Today counters & lists
+    today_present = 0
+    today_late = 0
+    today_absent = 0
+    today_day_shift = 0
+    today_night_shift = 0
+    today_leave = 0
+    today_ot = 0.0
+    today_punches = 0
+    today_late_list = []
+    today_absent_list = []
+
+    # Current & prev month OT
+    cur_month_str = datetime(cur_y, cur_m, 1).strftime('%B %Y')
+    prev_month_str = datetime(prev_y, prev_m, 1).strftime('%B %Y')
+    cur_ot_total_hrs = 0.0
+    cur_ot_total_amt = 0.0
+    cur_ot_workers = 0
+    prev_ot_total_hrs = 0.0
+    prev_ot_total_amt = 0.0
+    prev_ot_workers = 0
+    cur_month_ot_rank = []
+
+    # 3-Month Clean-Image & Best Performers (Production + Factory Staff, strict Absent & Late penalty)
+    ranked_3m = []
+    month_bounds_cache = {}
+    for y_i, m_i in set(completed_3m + [(cur_y, cur_m), (prev_y, prev_m)]):
+        _, nd = calendar.monthrange(y_i, m_i)
+        month_bounds_cache[(y_i, m_i)] = (
+            datetime(y_i, m_i, 1).date() - timedelta(days=7),
+            datetime(y_i, m_i, nd).date() + timedelta(days=7)
+        )
+
+    for row in db_emps:
+        db_id = row['id']
+        card = str(row['emp_id_en']).strip()
+        emp_cards_set.add(card)
+        name = row['name_en'] or row['name_bn'] or f"Employee {card}"
+        name_bn = row['name_bn'] or name
+        desig = row['designation_en'] or row['designation_bn'] or 'Worker'
+        sec = (row['section_en'] or 'Production').strip()
+        gross = float(row['gross_salary']) if row['gross_salary'] else 12500.0
+        basic, ot_rate, is_exempt = _calc_worker_ot_rate(gross, sec, desig, card)
+        has_photo = bool(row['worker_photo'] and len(str(row['worker_photo']).strip()) > 50)
+        has_nid = bool(row['nid_no'] and len(str(row['nid_no']).strip()) >= 5)
+        has_father = bool((row['father_bn'] and str(row['father_bn']).strip()) or (row['father_en'] and str(row['father_en']).strip()))
+
+        if not has_photo:
+            missing_photo_list.append({'db_id': db_id, 'emp_id': card, 'name': name, 'section': sec})
+        if not has_nid or not has_father:
+            missing_info_list.append({'db_id': db_id, 'emp_id': card, 'name': name, 'section': sec})
+
+        if sec not in sec_map:
+            sec_map[sec] = {
+                'section': sec,
+                'total_workers': 0,
+                'today_present': 0,
+                'today_late': 0,
+                'today_absent': 0,
+                'today_night': 0,
+                'cur_month_ot_hours': 0.0,
+                'cur_month_ot_amount': 0.0
+            }
+        sec_map[sec]['total_workers'] += 1
+
+        is_ho = card in ho_cards or 'head office' in sec.lower() or 'manager' in desig.lower() or 'executive' in desig.lower()
+        ld = get_employee_leave_dates(
+            row['leave_records'], row['leave_cl_taken'], row['leave_sl_taken'],
+            row['leave_el_taken'], row['leave_start_date']
+        )
+        emp_pts = punches_by_pin.get(card, [])
+        emp_man = manual_by_emp.get(card, {})
+
+        # A) Evaluate last 7 days (including today!)
+        wk_cache_7 = {}
+        for td in trend_dates:
+            td_s = td.strftime('%Y-%m-%d')
+            res = evaluate_worker_day(
+                card=card, cur_date=td, all_punches=emp_pts,
+                section=sec, designation=desig, is_ho=is_ho,
+                leave_dates=ld, week_cache=wk_cache_7,
+                manual_rec=emp_man.get(td_s)
+            )
+            st_code = res['status']
+            ot_h = 0.0 if is_exempt else float(res.get('ot_hours') or 0)
+            tm = trend_map[td_s]
+            tm['punches'] += int(res.get('day_punches') or 0)
+            tm['ot_hours'] = round(tm['ot_hours'] + ot_h, 1)
+            if st_code in ('Present', 'Late'):
+                tm['present'] += 1
+                if st_code == 'Late':
+                    tm['late'] += 1
+            elif st_code == 'Absent':
+                tm['absent'] += 1
+            elif st_code == 'NightPending':
+                tm['night_pending'] += 1
+
+            if td == today_d:
+                today_punches += int(res.get('day_punches') or 0)
+                today_ot = round(today_ot + ot_h, 1)
+                if st_code in ('Present', 'Late'):
+                    today_present += 1
+                    sec_map[sec]['today_present'] += 1
+                    if res['shift_type'] == 'Day':
+                        today_day_shift += 1
+                    elif res['shift_type'] == 'Night':
+                        today_night_shift += 1
+                        sec_map[sec]['today_night'] += 1
+                    if st_code == 'Late':
+                        today_late += 1
+                        sec_map[sec]['today_late'] += 1
+                        today_late_list.append({
+                            'db_id': db_id, 'card_no': card, 'name': name,
+                            'section': sec, 'in_time': res['in_time']
+                        })
+                elif st_code == 'NightPending':
+                    today_night_shift += 1
+                    sec_map[sec]['today_night'] += 1
+                elif st_code == 'Leave':
+                    today_leave += 1
+                elif st_code == 'Absent':
+                    today_absent += 1
+                    sec_map[sec]['today_absent'] += 1
+                    today_absent_list.append({
+                        'db_id': db_id, 'card_no': card, 'name': name, 'section': sec
+                    })
+
+        # B) Current month OT & Previous month OT
+        for target_ym_tuple, is_cur in [((cur_y, cur_m), True), ((prev_y, prev_m), False)]:
+            sd, ed = month_bounds_cache[target_ym_tuple]
+            m_pts = [p for p in emp_pts if sd <= p.date() <= ed]
+            if is_exempt:
+                m_ot_h = 0.0
+            else:
+                st_m = calc_single_worker_month(
+                    card, target_ym_tuple[0], target_ym_tuple[1], m_pts,
+                    is_ho=is_ho, leave_dates=ld, section=sec, designation=desig,
+                    manual_map=emp_man
+                )
+                m_ot_h = round(float(st_m['total_ot_hours'] or 0), 1)
+            m_ot_tk = round(m_ot_h * ot_rate, 2)
+            if is_cur:
+                cur_ot_total_hrs = round(cur_ot_total_hrs + m_ot_h, 1)
+                cur_ot_total_amt = round(cur_ot_total_amt + m_ot_tk, 2)
+                sec_map[sec]['cur_month_ot_hours'] = round(sec_map[sec]['cur_month_ot_hours'] + m_ot_h, 1)
+                sec_map[sec]['cur_month_ot_amount'] = round(sec_map[sec]['cur_month_ot_amount'] + m_ot_tk, 2)
+                if m_ot_h > 0:
+                    cur_ot_workers += 1
+                    cur_month_ot_rank.append({
+                        'db_id': db_id, 'card_no': card, 'name': name, 'section': sec,
+                        'ot_hours': m_ot_h, 'ot_amount': m_ot_tk, 'ot_rate': ot_rate
+                    })
+            else:
+                prev_ot_total_hrs = round(prev_ot_total_hrs + m_ot_h, 1)
+                prev_ot_total_amt = round(prev_ot_total_amt + m_ot_tk, 2)
+                if m_ot_h > 0:
+                    prev_ot_workers += 1
+
+        # C) Last 3 Completed Months Top 10 Clean-Image & Best Workers (Production + Factory Staff, strict Absent & Late penalty)
+        if not is_ho:
+            tot_p = tot_a = tot_late = tot_leave = tot_work_days = 0
+            tot_ot_3m = 0.0
+            active_months = 0
+            for y3, m3 in completed_3m:
+                sd3, ed3 = month_bounds_cache[(y3, m3)]
+                m3_pts = [p for p in emp_pts if sd3 <= p.date() <= ed3]
+                st3 = calc_single_worker_month(
+                    card, y3, m3, m3_pts,
+                    is_ho=False, leave_dates=ld, section=sec, designation=desig,
+                    manual_map=emp_man
+                )
+                if st3['present_days'] > 0:
+                    active_months += 1
+                tot_p += st3['present_days']
+                tot_a += st3['absent_days']
+                tot_late += st3['late_days']
+                tot_leave += st3['leave_days']
+                tot_work_days += (st3['present_days'] + st3['absent_days'] + st3['leave_days'])
+                if not is_exempt:
+                    tot_ot_3m = round(tot_ot_3m + float(st3['total_ot_hours'] or 0), 1)
+
+            # Must have worked in all 3 months to qualify for the 3-month Clean Image & Best Performer award
+            if active_months == 3 and tot_work_days > 0:
+                att_pct = (tot_p / tot_work_days) * 100.0
+                ontime_pct = ((tot_p - tot_late) / max(tot_p, 1)) * 100.0
+
+                # Strict 100-Point Rubric:
+                # 1. Attendance Rate: 35 pts
+                # 2. Strict Zero-Absent Clean Image: 25 pts (-5.0 pts per absent day!)
+                # 3. Strict Punctuality / Zero-Late: 25 pts (-3.0 pts per late day!)
+                # 4. Work Dedication & Consistency: 10 pts (Production: 5 duty + 5 OT; Factory staff OT-exempt: 10 duty consistency)
+                # 5. Personal File Compliance: 5 pts (2.5 photo + 2.5 NID & father info)
+                s_att = round((att_pct / 100.0) * 35.0, 2)
+                s_absent_clean = round(max(0.0, 25.0 - tot_a * 5.0), 2)
+                s_punctual = round(max(0.0, 25.0 - tot_late * 3.0), 2)
+                if is_exempt:
+                    s_dedication = round(min(10.0, (tot_p / 78.0) * 10.0), 2)
+                else:
+                    s_dedication = round(min(5.0, (tot_p / 78.0) * 5.0) + min(5.0, (tot_ot_3m / 90.0) * 5.0), 2)
+                s_compliance = (2.5 if has_photo else 0.0) + (2.5 if (has_nid and has_father) else 0.0)
+                total_score = round(s_att + s_absent_clean + s_punctual + s_dedication + s_compliance, 1)
+
+                ranked_3m.append({
+                    'db_id': db_id,
+                    'card_no': card,
+                    'name': name,
+                    'name_bn': name_bn,
+                    'designation': desig,
+                    'section': sec,
+                    'photo': row['worker_photo'] if has_photo else '',
+                    'is_factory_staff': ('factory staff' in sec.lower()),
+                    'present_days': tot_p,
+                    'absent_days': tot_a,
+                    'late_days': tot_late,
+                    'leave_days': tot_leave,
+                    'ot_hours': tot_ot_3m,
+                    'att_pct': round(att_pct, 1),
+                    'ontime_pct': round(ontime_pct, 1),
+                    'score': total_score,
+                    'breakdown': {
+                        'attendance': s_att,
+                        'zero_absent': s_absent_clean,
+                        'punctuality': s_punctual,
+                        'dedication': s_dedication,
+                        'compliance': s_compliance
+                    }
+                })
+
+    # Sort Top Clean-Image Workers: Highest Score -> Fewest Absents -> Fewest Lates -> Most Present -> Highest OT
+    ranked_3m.sort(key=lambda x: (-x['score'], x['absent_days'], x['late_days'], -x['present_days'], -x['ot_hours']))
+    for idx_r, item in enumerate(ranked_3m, 1):
+        item['rank'] = idx_r
+
+    cur_month_ot_rank.sort(key=lambda x: (-x['ot_hours'], -x['ot_amount']))
+
+    # Unmatched biometric PINs punching recently (not found in employees table)
+    unmatched_pins = []
+    for pin_k, p_cnt in sorted(recent_pin_counts.items()):
+        if pin_k not in emp_cards_set:
+            unmatched_pins.append({
+                'pin': pin_k,
+                'punch_count': p_cnt,
+                'latest_punch': fmt_dt_ampm(recent_pin_latest.get(pin_k, ''))
+            })
+
+    sec_order = ['Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Factory staff', 'Head Office']
+    section_breakdown = sorted(
+        sec_map.values(),
+        key=lambda x: (sec_order.index(x['section']) if x['section'] in sec_order else 99, x['section'])
+    )
+
+    total_emps = len(db_emps)
+    # Attendance % based on active day workers (excluding NightPending before 8 PM)
+    denom_today = max(1, today_present + today_absent)
+    att_pct_today = round((today_present / denom_today) * 100.0, 1)
+
+    completed_3m_labels = [datetime(y, m, 1).strftime('%B %Y') for y, m in completed_3m]
+
+    return {
+        'success': True,
+        'meta': {
+            'today_date': today_str,
+            'today_weekday_bn': today_wd_bn,
+            'now_time_ampm': fmt_ampm(now_dt),
+            'current_month': cur_month_str,
+            'prev_month': prev_month_str,
+            'top10_months': completed_3m_labels,
+            'top10_period_label': f"{datetime(completed_3m[0][0], completed_3m[0][1], 1).strftime('%b')} – {datetime(completed_3m[-1][0], completed_3m[-1][1], 1).strftime('%b %Y')}",
+            'device_ip': device_ip,
+            'device_port': device_port,
+            'device_online': device_online,
+            'latest_punch': fmt_dt_ampm(latest_saved_punch or device_att_cache.get('latest_punch')),
+            'total_saved_punches': total_saved_punches,
+            'total_saved_days': total_saved_days,
+            'pending_transfer_ids': pending_ids,
+            'last_auto_check': device_att_cache.get('last_auto_check'),
+            'last_success_time': device_att_cache.get('last_success_time')
+        },
+        'workforce': {
+            'total_employees': total_emps,
+            'with_photo': total_emps - len(missing_photo_list),
+            'missing_photo_count': len(missing_photo_list),
+            'missing_info_count': len(missing_info_list)
+        },
+        'today_attendance': {
+            'date': today_str,
+            'is_friday': (today_d.weekday() == 4),
+            'present_count': today_present,
+            'late_count': today_late,
+            'absent_count': today_absent,
+            'day_shift_count': today_day_shift,
+            'night_shift_count': today_night_shift,
+            'leave_count': today_leave,
+            'attendance_pct': att_pct_today,
+            'today_ot_hours': today_ot,
+            'total_punches': today_punches,
+            'late_list': today_late_list[:15],
+            'absent_list': today_absent_list[:20]
+        },
+        'seven_day_trend': [trend_map[td.strftime('%Y-%m-%d')] for td in trend_dates],
+        'ot_overview': {
+            'current_month': {
+                'month': cur_month_str,
+                'total_ot_hours': cur_ot_total_hrs,
+                'total_ot_amount': cur_ot_total_amt,
+                'ot_worker_count': cur_ot_workers
+            },
+            'prev_month': {
+                'month': prev_month_str,
+                'total_ot_hours': prev_ot_total_hrs,
+                'total_ot_amount': prev_ot_total_amt,
+                'ot_worker_count': prev_ot_workers
+            },
+            'top_ot_workers_current': cur_month_ot_rank[:6]
+        },
+        'section_breakdown': section_breakdown,
+        'payroll_overview': payroll_snap,
+        'alerts': {
+            'missing_photo': missing_photo_list,
+            'missing_info': missing_info_list,
+            'unmatched_pins': unmatched_pins,
+            'pending_transfer_ids': pending_ids
+        },
+        'top_clean_workers_3m': {
+            'period_months': completed_3m_labels,
+            'eligible_count': len(ranked_3m),
+            'rubric': {
+                'attendance': 35,
+                'zero_absent': 25,
+                'absent_penalty_per_day': 5,
+                'punctuality': 25,
+                'late_penalty_per_day': 3,
+                'dedication': 10,
+                'compliance': 5
+            },
+            'ranked_workers': ranked_3m
+        }
+    }
+
+
+@app.route('/api/dashboard-summary', methods=['GET'])
+def api_dashboard_summary():
+    try:
+        return jsonify(_build_dashboard_summary())
+    except Exception as e:
+        print("Dashboard summary error:", e)
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 def open_browser(port=5050):
     try:
         webbrowser.open(f'http://127.0.0.1:{port}')

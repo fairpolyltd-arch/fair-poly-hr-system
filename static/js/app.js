@@ -13,7 +13,7 @@ let factorySettings = {
     logo_data: '',
     hr_head_title: 'ব্যবস্থাপক (প্রশাসন, মানবসম্পদ ও কমপ্লায়েন্স)'
 };
-let currentTabIndex = 0;
+let currentTabIndex = 18;
 
 let workerPhotoData = '';
 let nomineePhotoData = '';
@@ -164,25 +164,34 @@ function switchTab(index) {
     }
 
     // Sync top module buttons
+    const btnDashboard = document.getElementById('btnTopDashboard');
     const btnPersonal = document.getElementById('btnTopPersonal');
     const btnSalary = document.getElementById('btnTopSalary');
     const btnDaily = document.getElementById('btnTopDaily');
+    if (btnDashboard) btnDashboard.classList.toggle('active', index === 18);
     if (btnPersonal && btnSalary && btnDaily) {
         btnPersonal.classList.toggle('active', index < 14 || index === 16 || index === 17);
         btnSalary.classList.toggle('active', index === 14);
         btnDaily.classList.toggle('active', index === 15);
     }
 
+    const sideDashboard = document.getElementById('sideBtnDashboard');
     const sideSalary = document.getElementById('sideBtnSalary');
     const sideDaily = document.getElementById('sideBtnDaily');
+    if (sideDashboard) sideDashboard.classList.toggle('active', index === 18);
     if (sideSalary) sideSalary.classList.toggle('active', index === 14);
     if (sideDaily) sideDaily.classList.toggle('active', index === 15);
 
-    if (index === 14) {
+    if (index === 18) {
+        loadDashboard();
+    } else if (index === 14) {
         fetchPayrollData();
     } else if (index === 15) {
         const viewMonthly = document.getElementById('attSubMonthlyView');
-        if (viewMonthly && viewMonthly.style.display !== 'none') {
+        const viewOT = document.getElementById('attSubOTView');
+        if (viewOT && viewOT.style.display !== 'none') {
+            loadMonthlyOtSubtotal();
+        } else if (viewMonthly && viewMonthly.style.display !== 'none') {
             loadMonthlyAttendance();
         } else {
             loadDailyAttendance();
@@ -194,7 +203,9 @@ function switchTab(index) {
     // Update mobile active doc indicator
     const mobileDocName = document.getElementById('mobileActiveDocName');
     if (mobileDocName) {
-        if (index === 14) {
+        if (index === 18) {
+            mobileDocName.textContent = 'মাস্টার ড্যাশবোর্ড';
+        } else if (index === 14) {
             mobileDocName.textContent = 'মাসিক স্যালারি ও অ্যাটেন্ডেন্স শিট';
         } else if (index === 15) {
             mobileDocName.textContent = 'দৈনিক হাজিরা ও লাইভ পাঞ্চ';
@@ -238,9 +249,11 @@ function closeMobileSidebar() {
 
 // Top Module Navigation Handler
 function switchMainModule(moduleName) {
-    if (moduleName === 'personal') {
-        // If coming from salary or daily, restore master entry or last active personal tab
-        let target = (currentTabIndex < 14 || currentTabIndex === 16) ? currentTabIndex : 0;
+    if (moduleName === 'dashboard') {
+        switchTab(18);
+    } else if (moduleName === 'personal') {
+        // If coming from dashboard, salary or daily, restore master entry or last active personal tab
+        let target = (currentTabIndex < 14 || currentTabIndex === 16 || currentTabIndex === 17) ? currentTabIndex : 0;
         switchTab(target);
     } else if (moduleName === 'salary') {
         switchTab(14);
@@ -1813,7 +1826,11 @@ function selectEmployee(id) {
     const emp = allEmployees.find(e => e.id === id);
     if (emp) {
         loadEmployee(emp);
-        document.getElementById('employeeModal').style.display = 'none';
+        const empMod = document.getElementById('employeeModal');
+        if (empMod) empMod.style.display = 'none';
+        if (currentTabIndex === 18) {
+            switchTab(0);
+        }
     }
 }
 
@@ -3702,7 +3719,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     await fetchFactorySettings();
     renderAppraisalTable();
     await fetchEmployees();
-    await fetchPayrollData('September 2026');
+    loadDashboard();
+    fetchPayrollData('September 2026');
 
     const form = document.getElementById('masterForm');
     if (form) {
@@ -4655,6 +4673,446 @@ function exportMonthlyOtSubtotalExcel() {
     if (m) qs.set('month', m);
     if (sec) qs.set('section', sec);
     window.location.href = `/api/monthly-ot-subtotal/export-excel?${qs.toString()}`;
+}
+
+
+// ---------------------------------------------------------------------
+// 18. EXECUTIVE HR MONITORING DASHBOARD & 3-MONTH TOP 10 CLEAN WORKERS
+// ---------------------------------------------------------------------
+
+let currentDashboardData = null;
+let currentDashWatchMode = 'late';
+
+async function loadDashboard(forceRefresh) {
+    try {
+        const res = await fetch('/api/dashboard-summary');
+        const data = await res.json();
+        if (!data.success) return;
+        currentDashboardData = data;
+        renderDashboard(data);
+    } catch (e) {
+        console.error('Error loading dashboard:', e);
+    }
+}
+
+function renderDashboard(data) {
+    const meta = data.meta || {};
+    const wf = data.workforce || {};
+    const att = data.today_attendance || {};
+    const ot = data.ot_overview || {};
+    const pay = data.payroll_overview || {};
+    const alerts = data.alerts || {};
+
+    // 1. Hero status pills + Top nav LAN pill
+    const elToday = document.getElementById('dashTodayLabel');
+    if (elToday) {
+        elToday.innerText = `📅 আজ: ${meta.today_date || ''} (${meta.today_weekday_bn || ''}) | 🕒 ${meta.now_time_ampm || ''}`;
+    }
+
+    const devPill = document.getElementById('dashDevicePill');
+    const ipPort = `${meta.device_ip || '192.168.0.201'}:${meta.device_port || 4370}`;
+    if (devPill) {
+        devPill.className = `dash-pill ${meta.device_online ? 'online' : 'offline'}`;
+        devPill.innerText = meta.device_online
+            ? `🟢 ZKTeco অনলাইন (${ipPort})`
+            : `🟡 ZKTeco স্ট্যান্ডবাই (${ipPort})`;
+    }
+
+    const topLanPill = document.getElementById('topDailyDevicePill');
+    if (topLanPill) {
+        topLanPill.innerText = meta.device_online
+            ? `🟢 লাইভ LAN (${meta.device_ip || ''})`
+            : `🟡 LAN (${meta.device_ip || ''})`;
+    }
+
+    const lpPill = document.getElementById('dashLatestPunchPill');
+    if (lpPill) {
+        lpPill.innerText = `🕒 সর্বশেষ পাঞ্চ: ${meta.latest_punch || 'নেই'} (${(meta.total_saved_punches || 0).toLocaleString()} টি সেভ)`;
+    }
+
+    // 2. KPI Cards
+    const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.innerText = txt; };
+    const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+
+    setTxt('dashKpiTotalEmp', `${wf.total_employees || 0} জন`);
+    setTxt('dashKpiTotalEmpMeta', `ছবি সংযুক্ত: ${wf.with_photo || 0}/${wf.total_employees || 0} জন • তালিকা দেখুন →`);
+
+    if (att.is_friday) {
+        setTxt('dashKpiPresent', `শুক্রবার ছুটি`);
+        setHtml('dashKpiAttChips', `<span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">🏖️ সাপ্তাহিক ছুটি</span> <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">ডিউটি: ${att.present_count || 0} জন</span>`);
+    } else {
+        setTxt('dashKpiPresent', `${att.present_count || 0} জন (${att.attendance_pct || 0}%)`);
+        setHtml('dashKpiAttChips', `
+            <span class="dash-mini-chip" style="background:#fef3c7; color:#b45309;" onclick="event.stopPropagation(); dashGoDailyAtt('Late')">⏰ বিলম্ব: ${att.late_count || 0}</span>
+            <span class="dash-mini-chip" style="background:#fee2e2; color:#b91c1c;" onclick="event.stopPropagation(); dashGoDailyAtt('Absent')">❌ অনুপস্থিত: ${att.absent_count || 0}</span>
+        `);
+    }
+
+    setTxt('dashKpiShifts', `☀️ ${att.day_shift_count || 0} / 🌙 ${att.night_shift_count || 0}`);
+    setTxt('dashKpiShiftMeta', `আজকের পাঞ্চ: ${att.total_punches || 0} টি • আজকের ওটি: ${att.today_ot_hours || 0} ঘণ্টা →`);
+
+    const curOt = ot.current_month || {};
+    const prevOt = ot.prev_month || {};
+    setTxt('dashKpiOtTitle', `ওটি সাবটোটাল (${curOt.month || ''})`);
+    setTxt('dashKpiOtHours', `${Number(curOt.total_ot_hours || 0).toLocaleString()} ঘণ্টা`);
+    setTxt('dashKpiOtMeta', `৳ ${Math.round(curOt.total_ot_amount || 0).toLocaleString()} (${curOt.ot_worker_count || 0} জন) • গত মাস: ${Number(prevOt.total_ot_hours || 0).toLocaleString()}h →`);
+
+    setTxt('dashKpiPayTitle', `স্যালারি শিট (${pay.month || 'সর্বশেষ'})`);
+    setTxt('dashKpiPayNet', `৳ ${Math.round(pay.total_payable || 0).toLocaleString()}`);
+    setTxt('dashKpiPayMeta', `নেট: ৳ ${Math.round(pay.total_net || 0).toLocaleString()} + ওটি: ৳ ${Math.round(pay.total_ot_amount || 0).toLocaleString()} →`);
+
+    const alertCnt = (alerts.missing_photo?.length || 0) + (alerts.missing_info?.length || 0) + (alerts.unmatched_pins?.length || 0) + (alerts.pending_transfer_ids?.length || 0);
+    setTxt('dashKpiAlerts', `${alertCnt} টি`);
+    setTxt('dashKpiAlertsMeta', `ছবি বাকি: ${alerts.missing_photo?.length || 0} • তথ্য বাকি: ${alerts.missing_info?.length || 0} • অমিল ID: ${alerts.unmatched_pins?.length || 0}`);
+
+    // 3. Top 10 Clean-Image & Best Performers (3 Months)
+    setTxt('dashTop10PeriodBadge', meta.top10_period_label || 'গত ৩ মাস');
+    const top10Info = data.top_clean_workers_3m || {};
+    setTxt('dashTop10Sub', `মোট ${top10Info.eligible_count || 0} জন নিয়মিত কর্মীর (${(top10Info.period_months || []).join(', ')}) মধ্যে শূন্য অনুপস্থিতি, সময়ানুবর্তিতা ও কাজের নিষ্ঠায় শীর্ষ ১০ জন।`);
+    renderDashboardTop10();
+
+    // 4. 7-Day Trend Bar Chart
+    renderDashboardSevenDayChart(data.seven_day_trend || []);
+
+    // 5. Section Breakdown Table
+    renderDashboardSectionTable(data.section_breakdown || []);
+
+    // 6. Watchlist (Late / Absent)
+    renderDashboardWatchList();
+
+    // 7. Current Month Top OT Workers
+    renderDashboardTopOt(ot.top_ot_workers_current || [], curOt.month || '');
+
+    // 8. HR & Device Alerts
+    renderDashboardAlerts(alerts);
+}
+
+function renderDashboardTop10() {
+    const tbody = document.getElementById('dashTop10Body');
+    if (!tbody || !currentDashboardData) return;
+
+    const allRanked = (currentDashboardData.top_clean_workers_3m && currentDashboardData.top_clean_workers_3m.ranked_workers) || [];
+    const secFilter = (document.getElementById('dashTop10SectionFilter')?.value || '').trim();
+    const topMonths = (currentDashboardData.top_clean_workers_3m && currentDashboardData.top_clean_workers_3m.period_months) || [];
+    const latestFullMonth = topMonths.length > 0 ? topMonths[topMonths.length - 1] : '';
+
+    const filtered = secFilter
+        ? allRanked.filter(w => (w.section || '').trim().toLowerCase() === secFilter.toLowerCase())
+        : allRanked;
+    const top10 = filtered.slice(0, 10);
+
+    if (!top10.length) {
+        tbody.innerHTML = `<tr><td colspan="9" style="padding:20px; color:#64748b;">এই সেকশনে গত ৩ মাসের নিয়মিত কর্মী পাওয়া যায়নি।</td></tr>`;
+        return;
+    }
+
+    const medals = ['🥇', '🥈', '🥉'];
+    tbody.innerHTML = top10.map((w, idx) => {
+        const rankBadge = idx < 3
+            ? `<span style="font-size:16px;">${medals[idx]}</span>`
+            : `<span style="background:#f1f5f9; color:#334155; padding:2px 8px; border-radius:999px; font-weight:800; font-size:11.5px;">#${idx + 1}</span>`;
+        const avatarHtml = w.photo
+            ? `<img src="${w.photo}" class="dash-avatar-sm" alt="">`
+            : `<span class="dash-avatar-sm" style="display:inline-flex; align-items:center; justify-content:center; font-size:13px;">👤</span>`;
+        const absBadge = w.absent_days === 0
+            ? `<span style="background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:999px; font-weight:800;">০ দিন ✓</span>`
+            : `<span style="background:#fef3c7; color:#b45309; padding:2px 8px; border-radius:999px; font-weight:700;">${w.absent_days} দিন</span>`;
+        const lateBadge = w.late_days === 0
+            ? `<span style="background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:999px; font-weight:800;">০ দিন ✓</span>`
+            : `<span style="background:#fee2e2; color:#b91c1c; padding:2px 8px; border-radius:999px; font-weight:700;">${w.late_days} দিন</span>`;
+        const otTxt = w.is_factory_staff
+            ? `<span style="color:#64748b; font-size:11px;">স্টাফ (N/A)</span>`
+            : `<strong style="color:#c2410c;">${w.ot_hours} ঘণ্টা</strong>`;
+        const b = w.breakdown || {};
+        const tip = `উপস্থিতি: ${b.attendance}/35 | শূন্য অনুপস্থিতি: ${b.zero_absent}/25 | সময়ানুবর্তিতা: ${b.punctuality}/25 | নিষ্ঠা: ${b.dedication}/10 | ফাইল: ${b.compliance}/5`;
+        const scorePct = Math.min(100, Math.max(0, Number(w.score || 0)));
+
+        return `
+            <tr style="${idx < 3 ? 'background:#fffef2;' : ''}">
+                <td>${rankBadge}</td>
+                <td style="text-align:left;">
+                    <div style="display:flex; align-items:center; gap:9px;">
+                        ${avatarHtml}
+                        <div>
+                            <a href="javascript:void(0)" onclick="dashOpenEmployeeFile(${w.db_id})" style="color:#0f172a; font-weight:800; text-decoration:none;" title="পার্সোনাল ফাইল খুলুন">${w.name}</a>
+                            <div style="font-size:11px; color:#64748b;">ID: <b>${w.card_no}</b> • ${w.designation}</div>
+                        </div>
+                    </div>
+                </td>
+                <td><span style="background:#eff6ff; color:#1d4ed8; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px;">${w.section}</span></td>
+                <td><strong style="color:#15803d;">${w.present_days} দিন</strong> <span style="font-size:10.5px; color:#64748b;">(${w.att_pct}%)</span></td>
+                <td>${absBadge}</td>
+                <td>${lateBadge}</td>
+                <td>${otTxt}</td>
+                <td title="${tip}" style="cursor:help;">
+                    <strong style="color:#0f766e; font-size:13px;">${w.score}</strong>
+                    <div class="dash-score-bar-bg"><div class="dash-score-bar-fill" style="width:${scorePct}%;"></div></div>
+                </td>
+                <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:700; cursor:pointer;" onclick="openIndividualMonthlyAttModal('${w.card_no}', '${latestFullMonth}')">👁️ হাজিরা</button>
+                    <button type="button" class="btn btn-sm" style="background:#475569; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:700; cursor:pointer; margin-left:3px;" onclick="dashOpenEmployeeFile(${w.db_id})">📁 ফাইল</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function renderDashboardSevenDayChart(trend) {
+    const container = document.getElementById('dashSevenDayChart');
+    if (!container) return;
+    if (!trend.length) {
+        container.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:#64748b; padding:30px;">কোনো ডাটা নেই।</div>`;
+        return;
+    }
+
+    const maxTot = Math.max(1, ...trend.map(d => (d.present || 0) + (d.absent || 0)));
+    container.innerHTML = trend.map(d => {
+        const pPct = d.is_friday ? 0 : Math.round(((d.present || 0) / maxTot) * 100);
+        const aPct = d.is_friday ? 0 : Math.round(((d.absent || 0) / maxTot) * 100);
+        const barInner = d.is_friday
+            ? `<div class="dash-bar-friday" style="height:35%;" title="শুক্রবার সাপ্তাহিক ছুটি"></div>`
+            : `<div class="dash-bar-present" style="height:${pPct}%;"></div><div class="dash-bar-absent" style="height:${aPct}%;"></div>`;
+        const topLbl = d.is_friday ? 'ছুটি' : `${d.present}`;
+        const otBadge = d.ot_hours > 0
+            ? `<span style="background:#ffedd5; color:#c2410c; font-size:9.5px; font-weight:800; padding:1px 5px; border-radius:4px;">⚡${d.ot_hours}h</span>`
+            : `<span style="font-size:9.5px; color:#94a3b8;">0h</span>`;
+
+        return `
+            <div class="dash-bar-col" onclick="dashGoDailyAttDate('${d.date}')" title="${d.date} (${d.weekday_bn}) — উপস্থিত: ${d.present}, অনুপস্থিত: ${d.absent}, ওটি: ${d.ot_hours} ঘণ্টা। ক্লিক করে দেখুন।">
+                <div style="font-size:11px; font-weight:800; color:${d.is_friday ? '#b45309' : '#15803d'};">${topLbl}</div>
+                <div class="dash-bar-stack">${barInner}</div>
+                ${otBadge}
+                <div style="font-size:10.5px; font-weight:700; color:#1e293b;">${d.label_short}</div>
+                <div style="font-size:9.5px; color:#64748b;">${d.weekday_bn.slice(0, 4)}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+function renderDashboardSectionTable(sections) {
+    const tbody = document.getElementById('dashSectionTableBody');
+    if (!tbody) return;
+    if (!sections.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="padding:18px; color:#64748b;">কোনো সেকশন ডাটা নেই।</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = sections.map(s => `
+        <tr>
+            <td style="text-align:left; font-weight:800;">
+                <a href="javascript:void(0)" onclick="dashGoDailyAtt('', '${s.section}')" style="color:#1d4ed8; text-decoration:none;" title="এই সেকশনের আজকের হাজিরা দেখুন">${s.section} →</a>
+            </td>
+            <td style="font-weight:700;">${s.total_workers}</td>
+            <td style="color:#15803d; font-weight:700;">${s.today_present}</td>
+            <td style="color:#b45309; font-weight:600;">${s.today_late}</td>
+            <td style="color:${s.today_absent > 0 ? '#b91c1c' : '#64748b'}; font-weight:700;">${s.today_absent}</td>
+            <td>
+                <a href="javascript:void(0)" onclick="dashGoMonthlyOT('${s.section}')" style="color:#c2410c; font-weight:800; text-decoration:none;" title="এই সেকশনের মাসিক ওটি সাবটোটাল দেখুন">${s.cur_month_ot_hours}h</a>
+            </td>
+            <td style="color:#92400e; font-weight:700;">৳ ${Math.round(s.cur_month_ot_amount || 0).toLocaleString()}</td>
+        </tr>
+    `).join('');
+}
+
+function switchDashWatchList(mode) {
+    currentDashWatchMode = mode === 'absent' ? 'absent' : 'late';
+    const bLate = document.getElementById('dashBtnWatchLate');
+    const bAbs = document.getElementById('dashBtnWatchAbsent');
+    if (currentDashWatchMode === 'absent') {
+        if (bLate) { bLate.style.background = '#f1f5f9'; bLate.style.borderColor = '#cbd5e1'; bLate.style.color = '#1e293b'; }
+        if (bAbs) { bAbs.style.background = '#fee2e2'; bAbs.style.borderColor = '#ef4444'; bAbs.style.color = '#991b1b'; }
+    } else {
+        if (bLate) { bLate.style.background = '#fef3c7'; bLate.style.borderColor = '#f59e0b'; bLate.style.color = '#92400e'; }
+        if (bAbs) { bAbs.style.background = '#f1f5f9'; bAbs.style.borderColor = '#cbd5e1'; bAbs.style.color = '#1e293b'; }
+    }
+    renderDashboardWatchList();
+}
+
+function renderDashboardWatchList() {
+    const box = document.getElementById('dashWatchListBody');
+    if (!box || !currentDashboardData) return;
+    const att = currentDashboardData.today_attendance || {};
+    const curMonth = (currentDashboardData.meta && currentDashboardData.meta.current_month) || '';
+    const list = currentDashWatchMode === 'absent' ? (att.absent_list || []) : (att.late_list || []);
+
+    if (!list.length) {
+        box.innerHTML = `<div style="padding:18px; text-align:center; color:#15803d; font-weight:600; font-size:12.5px;">✅ আজ কোনো ${currentDashWatchMode === 'absent' ? 'অনুপস্থিত' : 'বিলম্ব'} নেই!</div>`;
+        return;
+    }
+
+    box.innerHTML = list.map(w => `
+        <div class="dash-list-item" onclick="openIndividualMonthlyAttModal('${w.card_no}', '${curMonth}')">
+            <div>
+                <strong style="color:#0f172a;">${w.name}</strong>
+                <div style="font-size:11px; color:#64748b;">ID: ${w.card_no} • ${w.section}</div>
+            </div>
+            <span style="background:${currentDashWatchMode === 'absent' ? '#fee2e2' : '#fef3c7'}; color:${currentDashWatchMode === 'absent' ? '#b91c1c' : '#92400e'}; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px; white-space:nowrap;">
+                ${currentDashWatchMode === 'absent' ? 'অনুপস্থিত' : (w.in_time || 'বিলম্ব')}
+            </span>
+        </div>
+    `).join('');
+}
+
+function renderDashboardTopOt(list, curMonth) {
+    const box = document.getElementById('dashTopOtBody');
+    if (!box) return;
+    if (!list.length) {
+        box.innerHTML = `<div style="padding:18px; text-align:center; color:#64748b; font-size:12.5px;">চলতি মাসে এখনো কোনো ওটি রেকর্ড হয়নি।</div>`;
+        return;
+    }
+    box.innerHTML = list.map((w, i) => `
+        <div class="dash-list-item" onclick="openIndividualMonthlyAttModal('${w.card_no}', '${curMonth}')">
+            <div>
+                <strong style="color:#0f172a;">${i + 1}. ${w.name}</strong>
+                <div style="font-size:11px; color:#64748b;">ID: ${w.card_no} • ${w.section}</div>
+            </div>
+            <div style="text-align:right; white-space:nowrap;">
+                <div style="color:#c2410c; font-weight:800;">⚡ ${w.ot_hours} ঘণ্টা</div>
+                <div style="font-size:10.5px; color:#92400e; font-weight:600;">৳ ${Math.round(w.ot_amount || 0).toLocaleString()}</div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderDashboardAlerts(alerts) {
+    const box = document.getElementById('dashAlertsBody');
+    if (!box) return;
+    let html = '';
+
+    (alerts.pending_transfer_ids || []).forEach(pid => {
+        html += `
+            <div class="dash-list-item" style="background:#fefce8; border-color:#fde047;" onclick="dashGoDailyAtt('')">
+                <div><strong style="color:#854d0e;">⏳ মেশিনে ID পাঠানোর অপেক্ষায়: ${pid}</strong><div style="font-size:11px; color:#a16207;">অনলাইন হলেই অটো ট্রান্সফার হবে</div></div>
+                <span style="font-size:11px; font-weight:700; color:#854d0e;">চেক →</span>
+            </div>
+        `;
+    });
+
+    (alerts.unmatched_pins || []).forEach(u => {
+        html += `
+            <div class="dash-list-item" style="background:#fef2f2; border-color:#fecaca;" onclick="openEmployeeModal()">
+                <div><strong style="color:#b91c1c;">🔌 মেশিনে অমিল ID: ${u.pin}</strong><div style="font-size:11px; color:#991b1b;">১৪ দিনে ${u.punch_count} পাঞ্চ (সর্বশেষ: ${u.latest_punch}) — HR ফাইলে নেই</div></div>
+                <span style="font-size:11px; font-weight:700; color:#b91c1c;">দেখুন →</span>
+            </div>
+        `;
+    });
+
+    (alerts.missing_photo || []).forEach(m => {
+        html += `
+            <div class="dash-list-item" onclick="dashOpenEmployeeFile(${m.db_id})">
+                <div><strong style="color:#0f172a;">🖼️ ছবি বাকি: ${m.name} (${m.emp_id})</strong><div style="font-size:11px; color:#64748b;">${m.section} — ক্লিক করে ছবি আপলোড করুন</div></div>
+                <span style="font-size:11px; font-weight:700; color:#2563eb;">ফাইল →</span>
+            </div>
+        `;
+    });
+
+    (alerts.missing_info || []).slice(0, 6).forEach(m => {
+        html += `
+            <div class="dash-list-item" onclick="dashOpenEmployeeFile(${m.db_id})">
+                <div><strong style="color:#0f172a;">📄 তথ্য/NID বাকি: ${m.name} (${m.emp_id})</strong><div style="font-size:11px; color:#64748b;">${m.section} — ক্লিক করে ফরম ০১ আপডেট করুন</div></div>
+                <span style="font-size:11px; font-weight:700; color:#2563eb;">এডিট →</span>
+            </div>
+        `;
+    });
+
+    if (!html) {
+        html = `<div style="padding:20px; text-align:center; color:#15803d; font-weight:700;">✅ কোনো পেন্ডিং অ্যালার্ট নেই — সবকিছু পরিচ্ছন্ন!</div>`;
+    }
+    box.innerHTML = html;
+}
+
+// --- 1-CLICK DASHBOARD NAVIGATION JUMP HELPERS ---
+
+async function dashGoDailyAtt(statusFilter, sectionFilter, shiftFilter) {
+    switchTab(15);
+    switchAttSubTab('daily');
+    const dateInput = document.getElementById('dailyAttDateInput');
+    if (dateInput) dateInput.value = '';
+    await loadDailyAttendance('');
+    const stSel = document.getElementById('dailyAttStatusFilter');
+    const secSel = document.getElementById('dailyAttSectionFilter');
+    const shSel = document.getElementById('dailyAttShiftFilter');
+    if (stSel) stSel.value = statusFilter || '';
+    if (secSel) secSel.value = sectionFilter || '';
+    if (shSel) shSel.value = shiftFilter || '';
+    filterDailyAttendanceTable();
+}
+
+async function dashGoDailyAttDate(dateStr) {
+    switchTab(15);
+    switchAttSubTab('daily');
+    const dateInput = document.getElementById('dailyAttDateInput');
+    if (dateInput && dateStr) dateInput.value = dateStr;
+    await loadDailyAttendance(dateStr);
+}
+
+async function dashGoMonthlyAtt(sectionFilter) {
+    switchTab(15);
+    switchAttSubTab('monthly');
+    if (sectionFilter) {
+        setTimeout(() => {
+            const secSel = document.getElementById('monthlyAttSectionFilter');
+            if (secSel) {
+                secSel.value = sectionFilter;
+                filterMonthlyAttendanceTable();
+            }
+        }, 450);
+    }
+}
+
+async function dashGoMonthlyOT(sectionFilter) {
+    switchTab(15);
+    switchAttSubTab('ot');
+    if (sectionFilter) {
+        setTimeout(() => {
+            const secSel = document.getElementById('otSubSectionFilter');
+            if (secSel) {
+                secSel.value = sectionFilter;
+                filterMonthlyOtSubtotalTable();
+            }
+        }, 550);
+    }
+}
+
+function dashGoPayrollSub(subTab) {
+    switchMainModule('salary');
+    setTimeout(() => {
+        if (typeof switchPayrollSubTab === 'function') {
+            switchPayrollSubTab(subTab);
+        }
+    }, 150);
+}
+
+function dashOpenEmployeeFile(dbId) {
+    const emp = (allEmployees || []).find(e => e.id === dbId);
+    if (emp) {
+        loadEmployee(emp);
+        switchTab(0);
+    } else {
+        openEmployeeModal();
+    }
+}
+
+async function dashOpenManualAtt() {
+    switchTab(15);
+    switchAttSubTab('daily');
+    await loadDailyAttendance('');
+    if (typeof openManualAttModal === 'function') {
+        openManualAttModal();
+    }
+}
+
+async function dashSyncNow() {
+    const pill = document.getElementById('dashDevicePill');
+    if (pill) pill.innerText = '⏳ লাইভ সিঙ্ক হচ্ছে...';
+    try {
+        const res = await fetch('/api/sync-zk-device', { method: 'POST' });
+        const data = await res.json();
+        alert(data.success ? `✅ ${data.message}` : `⚠️ ${data.message}`);
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+    loadDashboard(true);
 }
 
 
