@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261212e">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261213a">
 </head>
 <body>
 
@@ -85,6 +85,11 @@
                 <span class="tab-icon">📅</span>
                 <span class="tab-title">দৈনিক হাজিরা ও লাইভ পাঞ্চ</span>
                 <span class="tab-pill pill-green" id="topDailyDevicePill">🟢 লাইভ LAN</span>
+            </button>
+            <button type="button" class="top-tab-btn" id="btnTopLeave" onclick="switchMainModule('leave')">
+                <span class="tab-icon">🏖️</span>
+                <span class="tab-title">লিভ ম্যানেজমেন্ট</span>
+                <span class="tab-pill" id="topLeaveBadgePill" style="background:#0891b2; color:#ffffff; white-space:nowrap;">ছুটি: ০</span>
             </button>
         </div>
     </nav>
@@ -200,6 +205,11 @@
                     <span class="doc-name" style="font-weight:bold; color:#15803d;">দৈনিক লাইভ হাজিরা</span>
                     <span class="star-badge" style="background:#16a34a; color:white;">LAN</span>
                 </button>
+                <button type="button" class="doc-item doc-item-highlight" onclick="switchMainModule('leave')" id="sideBtnLeave" style="background:#ecfeff; border-left:3px solid #0891b2;">
+                    <span class="doc-num" style="background:#0891b2; color:white;">🏖️</span>
+                    <span class="doc-name" style="font-weight:bold; color:#0e7490;">লিভ ম্যানেজমেন্ট</span>
+                    <span class="star-badge" id="sideLeaveBadge" style="background:#0891b2; color:white;">০</span>
+                </button>
             </nav>
         </aside>
 
@@ -233,15 +243,16 @@
                             <button type="button" id="btnDashPublishOnline" class="dash-action-btn" style="background:#0284c7; border-color:#38bdf8;" onclick="dashPublishToOnline()" title="লোকাল পিসির সর্বশেষ ডাটাবেজ ও পাঞ্চ অনলাইন (Render) সার্ভারে পাঠান">☁️ অনলাইন আপডেট</button>
                             <button type="button" class="dash-action-btn" onclick="createNewEmployee(); switchTab(0);">➕ নতুন কর্মী</button>
                             <button type="button" class="dash-action-btn" onclick="dashOpenManualAtt()">✏️ ম্যানুয়াল ইন/আউট</button>
+                            <button type="button" class="dash-action-btn" style="background:#0891b2; border-color:#22d3ee;" onclick="switchMainModule('leave')">🏖️ লিভ ম্যানেজমেন্ট</button>
                             <button type="button" class="dash-action-btn accent" onclick="dashGoMonthlyOT()">⏱️ মাসিক ওটি সাবটোটাল</button>
                             <button type="button" class="dash-action-btn" onclick="loadDashboard(true)">🔄 রিফ্রেশ</button>
                         </div>
                     </div>
 
-                    <!-- 2. 6 CLICKABLE KPI CARDS -->
-                    <div class="dash-kpi-grid">
+                    <!-- 2. 7 CLICKABLE KPI CARDS (BALANCED 4 + 3 GRID) -->
+                    <div class="dash-kpi-grid dash-kpi-grid-7">
                         <!-- Card 1: Total Workforce -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #2563eb;" onclick="openEmployeeModal()">
+                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #2563eb;" onclick="openEmployeeModal()">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">মোট কর্মী ও স্টাফ</span>
                                 <span class="dash-kpi-icon" style="background:#eff6ff; color:#2563eb;">👥</span>
@@ -251,7 +262,7 @@
                         </div>
 
                         <!-- Card 2: Today Attendance -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #16a34a;" onclick="dashGoDailyAtt('')">
+                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #16a34a;" onclick="dashGoDailyAtt('')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">আজকের উপস্থিতি</span>
                                 <span class="dash-kpi-icon" style="background:#dcfce7; color:#15803d;">✅</span>
@@ -260,8 +271,18 @@
                             <div class="dash-kpi-meta" id="dashKpiAttChips">লোড হচ্ছে...</div>
                         </div>
 
-                        <!-- Card 3: Shifts & Live Punches -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #7c3aed;" onclick="dashGoDailyAtt('')">
+                        <!-- Card 3: On Leave Today (NEW) -->
+                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #0891b2;" onclick="switchMainModule('leave')">
+                            <div class="dash-kpi-top">
+                                <span class="dash-kpi-label">আজ ছুটিতে (On Leave)</span>
+                                <span class="dash-kpi-icon" style="background:#ecfeff; color:#0e7490;">🏖️</span>
+                            </div>
+                            <div class="dash-kpi-value" id="dashKpiOnLeave" style="color:#0e7490;">০ জন</div>
+                            <div class="dash-kpi-meta" id="dashKpiOnLeaveMeta">CL: ০ • SL: ০ • EL: ০ | লিভ ম্যানেজমেন্ট →</div>
+                        </div>
+
+                        <!-- Card 4: Shifts & Live Punches -->
+                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #7c3aed;" onclick="dashGoDailyAtt('')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">আজকের শিফট ও পাঞ্চ</span>
                                 <span class="dash-kpi-icon" style="background:#f5f3ff; color:#6d28d9;">🌙</span>
@@ -270,8 +291,8 @@
                             <div class="dash-kpi-meta" id="dashKpiShiftMeta">ডে / নাইট ও লাইভ পাঞ্চ →</div>
                         </div>
 
-                        <!-- Card 4: Current Month OT Subtotal -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #ea580c;" onclick="dashGoMonthlyOT()">
+                        <!-- Card 5: Current Month OT Subtotal -->
+                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #ea580c;" onclick="dashGoMonthlyOT()">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label" id="dashKpiOtTitle">চলতি মাসের ওটি সাবটোটাল</span>
                                 <span class="dash-kpi-icon" style="background:#fff7ed; color:#c2410c;">⏱️</span>
@@ -280,8 +301,8 @@
                             <div class="dash-kpi-meta" id="dashKpiOtMeta">মোট ওটি টাকা ও গত মাস →</div>
                         </div>
 
-                        <!-- Card 5: Payroll Snapshot -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #0f766e;" onclick="switchMainModule('salary')">
+                        <!-- Card 6: Payroll Snapshot -->
+                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #0f766e;" onclick="switchMainModule('salary')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label" id="dashKpiPayTitle">সর্বশেষ স্যালারি ও পেরোল</span>
                                 <span class="dash-kpi-icon" style="background:#f0fdfa; color:#0f766e;">💰</span>
@@ -290,8 +311,8 @@
                             <div class="dash-kpi-meta" id="dashKpiPayMeta">স্যালারি ও ওটি শিট খুলুন →</div>
                         </div>
 
-                        <!-- Card 6: HR Alerts & Compliance -->
-                        <div class="dash-kpi-card" style="border-top:4px solid #dc2626;" onclick="document.getElementById('dashAlertsPanel')?.scrollIntoView({behavior:'smooth'})">
+                        <!-- Card 7: HR Alerts & Compliance -->
+                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #dc2626;" onclick="document.getElementById('dashAlertsPanel')?.scrollIntoView({behavior:'smooth'})">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">HR অ্যালার্ট ও মেশিন চেক</span>
                                 <span class="dash-kpi-icon" style="background:#fee2e2; color:#dc2626;">⚠️</span>
@@ -410,13 +431,14 @@
 
                     <!-- 5. 3-COLUMN LIVE WATCHLISTS & ALERTS -->
                     <div class="dash-grid-3">
-                        <!-- Today Late / Absent -->
+                        <!-- Today Late / Absent / On Leave -->
                         <div class="dash-panel">
                             <div class="dash-panel-header">
-                                <h3 class="dash-panel-title">⏰ আজকের বিলম্ব ও অনুপস্থিত</h3>
-                                <div style="display:flex; gap:4px;">
+                                <h3 class="dash-panel-title">⏰ আজকের বিলম্ব, অনুপস্থিত ও ছুটি</h3>
+                                <div style="display:flex; gap:4px; flex-wrap:wrap;">
                                     <button type="button" id="dashBtnWatchLate" class="dash-link-btn" style="background:#fef3c7; border-color:#f59e0b; color:#92400e;" onclick="switchDashWatchList('late')">বিলম্ব</button>
                                     <button type="button" id="dashBtnWatchAbsent" class="dash-link-btn" onclick="switchDashWatchList('absent')">অনুপস্থিত</button>
+                                    <button type="button" id="dashBtnWatchLeave" class="dash-link-btn" onclick="switchDashWatchList('leave')">🏖️ ছুটি</button>
                                 </div>
                             </div>
                             <div id="dashWatchListBody" style="max-height:245px; overflow-y:auto;">
@@ -458,11 +480,207 @@
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(4)"><span>🪪</span><span>০৫ পরিচয়পত্র (ID Card)</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(6)"><span>⭐</span><span>০৭ কর্মদক্ষতা মূল্যায়ন</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(17)"><span>📝</span><span>১৬ ছুটির আবেদন পত্র</span></button>
+                            <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('leave')"><span>🏖️</span><span>লিভ ম্যানেজমেন্ট ও অনুমোদন</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('salary')"><span>💵</span><span>মাসিক স্যালারি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('ot')"><span>🧾</span><span>পেরোল ওটি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('summary')"><span>📑</span><span>ফাইনাল সামারি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoMonthlyAtt()"><span>🗓️</span><span>পুরো মাসের হাজিরা শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoMonthlyOT()"><span>⏱️</span><span>মাসিক ওটি সাবটোটাল</span></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 19: CENTRALIZED LEAVE MANAGEMENT & APPROVAL HUB -->
+            <div id="tab-19" class="tab-pane no-print-if-hidden">
+                <div class="lm-wrap">
+                    <!-- Header Banner -->
+                    <div class="lm-hero">
+                        <div>
+                            <h2 style="margin:0; font-size:20px; font-weight:800; color:#ffffff; display:flex; align-items:center; gap:8px;">
+                                <span>🏖️</span> লিভ ম্যানেজমেন্ট ও স্বয়ংক্রিয় ছুটি রেজিস্টার কেন্দ্র
+                            </h2>
+                            <div style="font-size:12.5px; color:#cffafe; margin-top:4px;">
+                                এখান থেকে বা ফর্ম ১৬ থেকে ছুটি অনুমোদন করলেই অটোমেটিক ফর্ম ০৮ (ছুটি রেজিস্টার), দৈনিক হাজিরা ও ড্যাশবোর্ডে যুক্ত হয়ে যাবে।
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <div style="display:flex; align-items:center; gap:6px; background:rgba(255,255,255,0.14); padding:5px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.25);">
+                                <label for="lmRefDateInput" style="font-size:12px; color:#e0f2fe; font-weight:700;">তারিখ:</label>
+                                <input type="date" id="lmRefDateInput" onchange="loadLeaveManagement()" style="background:#ffffff; border:none; border-radius:5px; padding:4px 7px; font-size:12px; font-weight:700; color:#0f172a;">
+                            </div>
+                            <button type="button" class="dash-action-btn" style="background:#ffffff; color:#0e7490; border-color:#ffffff;" onclick="toggleLmQuickEntry()">➕ নতুন ছুটি এন্ট্রি</button>
+                            <button type="button" class="dash-action-btn" onclick="switchTab(17)">📝 ফর্ম ১৬ (আবেদনপত্র প্রিন্ট)</button>
+                            <button type="button" class="dash-action-btn" onclick="loadLeaveManagement(true)">🔄 রিফ্রেশ</button>
+                        </div>
+                    </div>
+
+                    <!-- 4 Summary KPI Cards -->
+                    <div class="lm-kpi-grid">
+                        <div class="lm-kpi-card" style="border-top:4px solid #0891b2;" onclick="switchLmSubTab('today')">
+                            <div class="lm-kpi-label">🏖️ আজ ছুটিতে আছেন</div>
+                            <div class="lm-kpi-val" id="lmKpiToday" style="color:#0e7490;">০ জন</div>
+                            <div class="lm-kpi-sub" id="lmKpiTodaySub">CL: ০ • SL: ০ • EL: ০ • ML: ০</div>
+                        </div>
+                        <div class="lm-kpi-card" style="border-top:4px solid #d97706;" onclick="switchLmSubTab('pending')">
+                            <div class="lm-kpi-label">⏳ অনুমোদনের অপেক্ষায় (Pending)</div>
+                            <div class="lm-kpi-val" id="lmKpiPending" style="color:#b45309;">০ টি</div>
+                            <div class="lm-kpi-sub">১-ক্লিকে অনুমোদন করলেই রেজিস্টারে যোগ হবে</div>
+                        </div>
+                        <div class="lm-kpi-card" style="border-top:4px solid #7c3aed;" onclick="switchLmSubTab('upcoming')">
+                            <div class="lm-kpi-label">📅 আসন্ন অনুমোদিত ছুটি</div>
+                            <div class="lm-kpi-val" id="lmKpiUpcoming" style="color:#6d28d9;">০ টি</div>
+                            <div class="lm-kpi-sub">আগামী দিনগুলোর পরিকল্পিত ছুটি</div>
+                        </div>
+                        <div class="lm-kpi-card" style="border-top:4px solid #16a34a;" onclick="switchLmSubTab('history')">
+                            <div class="lm-kpi-label">✅ চলতি মাসে অনুমোদিত</div>
+                            <div class="lm-kpi-val" id="lmKpiMonthApproved" style="color:#15803d;">০ টি</div>
+                            <div class="lm-kpi-sub" id="lmKpiTotalSub">মোট রেকর্ড: ০ টি</div>
+                        </div>
+                    </div>
+
+                    <!-- Quick Leave Entry Card (Dual Workflow: Direct Approve OR Submit as Pending) -->
+                    <div class="dash-panel" id="lmQuickEntryCard" style="border:1.5px solid #bae6fd; background:#f8fafc;">
+                        <div class="dash-panel-header" style="margin-bottom:10px;">
+                            <div>
+                                <h3 class="dash-panel-title" style="color:#0e7490;">➕ দ্রুত ছুটি আবেদন ও অনুমোদন এন্ট্রি</h3>
+                                <div class="dash-panel-sub">সরাসরি অনুমোদন করলে সাথে সাথে ফর্ম ০৮ (ছুটি রেজিস্টার) ও ড্যাশবোর্ড আপডেট হবে; পেন্ডিং রাখলে পরে অনুমোদন করা যাবে।</div>
+                            </div>
+                        </div>
+
+                        <div class="lm-form-grid">
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">কর্মী নির্বাচন করুন (আইডি ও নাম):</label>
+                                <select id="lmEmpSelect" class="lm-input" onchange="onLmEmployeeChange()">
+                                    <option value="">-- কর্মী নির্বাচন করুন --</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটির ধরন:</label>
+                                <select id="lmTypeSelect" class="lm-input" onchange="onLmDateChange()">
+                                    <option value="CL">নৈমিত্তিক ছুটি (CL)</option>
+                                    <option value="SL">অসুস্থতাজনিত ছুটি (SL)</option>
+                                    <option value="EL">অর্জিত / বার্ষিক ছুটি (EL)</option>
+                                    <option value="ML">মাতৃত্বকালীন ছুটি (ML)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটি শুরু (From):</label>
+                                <input type="date" id="lmFromDate" class="lm-input" onchange="onLmDateChange()">
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটি শেষ (To):</label>
+                                <input type="date" id="lmToDate" class="lm-input" onchange="onLmDateChange()">
+                            </div>
+                            <div>
+                                <label class="lm-lbl">মোট দিন:</label>
+                                <input type="number" id="lmDays" class="lm-input" min="1" value="1" style="text-align:center; font-weight:700;">
+                            </div>
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">ছুটির কারণ:</label>
+                                <input type="text" id="lmReason" class="lm-input" placeholder="যেমনঃ পারিবারিক প্রয়োজন / জ্বর ও অসুস্থতা">
+                            </div>
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">ছুটিকালীন ঠিকানা (ঐচ্ছিক):</label>
+                                <input type="text" id="lmAddress" class="lm-input" placeholder="গ্রাম, থানা, জেলা...">
+                            </div>
+                        </div>
+
+                        <!-- Live BLA 2006 Balance Strip for Selected Employee -->
+                        <div id="lmEmpBalanceStrip" style="display:none; margin-top:10px; padding:8px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12px; color:#1e3a8a; display:none; flex-wrap:wrap; gap:12px; align-items:center;">
+                            <span>📊 <strong id="lmBalEmpName"></strong> — চলতি বছরের অবশিষ্ট ছুটি (শ্রম আইন ২০০৬):</span>
+                            <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">CL বাকি: <strong id="lmBalCL">-</strong> দিন</span>
+                            <span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">SL বাকি: <strong id="lmBalSL">-</strong> দিন</span>
+                            <span class="dash-mini-chip" style="background:#e0f2fe; color:#0369a1;">EL বাকি: <strong id="lmBalEL">-</strong> দিন</span>
+                            <span id="lmBalWarning" style="color:#b91c1c; font-weight:700;"></span>
+                        </div>
+
+                        <!-- Dual Action Buttons -->
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center;">
+                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Approved')" style="background:#16a34a; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
+                                ✅ সরাসরি অনুমোদন ও রেজিস্টারে যোগ করুন
+                            </button>
+                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Pending')" style="background:#d97706; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
+                                ⏳ পেন্ডিং হিসেবে জমা দিন (পরে অনুমোদন)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-secondary" onclick="openSelectedEmpForm16FromHub()" style="padding:9px 14px; border-radius:7px; font-size:12.5px; font-weight:700;">
+                                📝 ফর্ম ১৬-তে প্রিন্ট করুন
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Sub-tabs Bar -->
+                    <div class="lm-subtabs">
+                        <button type="button" class="lm-subtab active" id="lmTabBtnToday" onclick="switchLmSubTab('today')">🏖️ আজ ছুটিতে (<span id="lmCntToday">0</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnPending" onclick="switchLmSubTab('pending')">⏳ পেন্ডিং আবেদন (<span id="lmCntPending">0</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnUpcoming" onclick="switchLmSubTab('upcoming')">📅 আসন্ন ছুটি (<span id="lmCntUpcoming">0</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnHistory" onclick="switchLmSubTab('history')">📜 সকল ছুটির ইতিহাস (<span id="lmCntHistory">0</span>)</button>
+                    </div>
+
+                    <!-- Sub-view 1: On Leave Today -->
+                    <div id="lmViewToday" class="dash-panel">
+                        <div class="dash-panel-header">
+                            <div>
+                                <h3 class="dash-panel-title">🏖️ আজ অনুমোদিত ছুটিতে থাকা কর্মীগণ (<span id="lmTodayDateHeading">...</span>)</h3>
+                                <div class="dash-panel-sub">এরা আজ অনুমোদিত ছুটিতে আছেন — তাই দৈনিক হাজিরায় অনুপস্থিত (Absent) নয় বরং ছুটি (Leave) হিসেবে গণ্য হচ্ছে।</div>
+                            </div>
+                        </div>
+                        <div id="lmTodayContainer" style="overflow-x:auto;">
+                            <div style="padding:20px; color:#64748b; text-align:center;">লোড হচ্ছে...</div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-view 2: Pending Approval Queue -->
+                    <div id="lmViewPending" class="dash-panel" style="display:none;">
+                        <div class="dash-panel-header">
+                            <div>
+                                <h3 class="dash-panel-title">⏳ অনুমোদনের অপেক্ষায় থাকা ছুটির আবেদন (Pending)</h3>
+                                <div class="dash-panel-sub">“অনুমোদন” বাটনে ক্লিক করলেই অটোমেটিক কর্মীর ফর্ম ০৮ (ছুটি রেজিস্টার) ও ড্যাশবোর্ডে যুক্ত হয়ে যাবে।</div>
+                            </div>
+                        </div>
+                        <div id="lmPendingContainer" style="overflow-x:auto;">
+                            <div style="padding:20px; color:#64748b; text-align:center;">কোনো পেন্ডিং আবেদন নেই।</div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-view 3: Upcoming Approved Leaves -->
+                    <div id="lmViewUpcoming" class="dash-panel" style="display:none;">
+                        <div class="dash-panel-header">
+                            <div>
+                                <h3 class="dash-panel-title">📅 আসন্ন অনুমোদিত ছুটি</h3>
+                                <div class="dash-panel-sub">ভবিষ্যতের তারিখগুলোতে অনুমোদিত ছুটিসমূহ (ইতিমধ্যেই ছুটি রেজিস্টারে যুক্ত)।</div>
+                            </div>
+                        </div>
+                        <div id="lmUpcomingContainer" style="overflow-x:auto;">
+                            <div style="padding:20px; color:#64748b; text-align:center;">কোনো আসন্ন ছুটি নেই।</div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-view 4: Full History with Filters -->
+                    <div id="lmViewHistory" class="dash-panel" style="display:none;">
+                        <div class="dash-panel-header" style="flex-wrap:wrap; gap:8px;">
+                            <h3 class="dash-panel-title">📜 সকল ছুটির আবেদন ও অনুমোদনের ইতিহাস</h3>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                                <input type="text" id="lmFilterSearch" class="lm-input" placeholder="আইডি বা নাম খুঁজুন..." oninput="renderLmHistoryTable()" style="width:165px; padding:5px 9px;">
+                                <select id="lmFilterStatus" class="lm-input" onchange="renderLmHistoryTable()" style="width:130px; padding:5px 8px;">
+                                    <option value="all">সকল স্ট্যাটাস</option>
+                                    <option value="Approved">✅ অনুমোদিত</option>
+                                    <option value="Pending">⏳ পেন্ডিং</option>
+                                    <option value="Rejected">❌ প্রত্যাখ্যাত</option>
+                                    <option value="Cancelled">↩️ বাতিল</option>
+                                </select>
+                                <select id="lmFilterType" class="lm-input" onchange="renderLmHistoryTable()" style="width:115px; padding:5px 8px;">
+                                    <option value="all">সকল ধরন</option>
+                                    <option value="CL">CL</option>
+                                    <option value="SL">SL</option>
+                                    <option value="EL">EL</option>
+                                    <option value="ML">ML</option>
+                                </select>
+                                <input type="month" id="lmFilterMonth" class="lm-input" onchange="renderLmHistoryTable()" style="width:140px; padding:5px 8px;" title="মাস অনুযায়ী ফিল্টার">
+                            </div>
+                        </div>
+                        <div id="lmHistoryContainer" style="overflow-x:auto;">
+                            <div style="padding:20px; color:#64748b; text-align:center;">কোনো রেকর্ড নেই।</div>
                         </div>
                     </div>
                 </div>
@@ -2377,7 +2595,9 @@
                             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
                                 <button type="button" id="btnLaDirectEdit" class="btn btn-sm" onclick="toggleLeaveAppDirectEdit()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#2563eb; color:white; border:none; border-radius:5px; cursor:pointer;" title="সরাসরি ফরমের যেকোনো লেখার ওপর ক্লিক করে এডিট করুন">✏️ সরাসরি ফরম এডিট</button>
                                 <button type="button" id="btnLaCustomizer" class="btn btn-sm" onclick="toggleLeaveAppCustomizer()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#0f766e; color:white; border:none; border-radius:5px; cursor:pointer;" title="ফরমের হেডিং, ঠিকানা, ছুটির হিসাব, নোট ও স্বাক্ষর কাস্টমাইজ করুন">⚙️ ফরম মডিফাই প্যানেল</button>
-                                <button type="button" class="btn btn-sm" onclick="saveLeaveAppToEmployee()" style="padding:6px 11px; font-size:12px; font-weight:700; background:#16a34a; color:white; border:none; border-radius:5px; cursor:pointer;" title="এই ছুটি কর্মীর HR ফাইল ও হাজিরা রেকর্ডে সেভ করুন">💾 ছুটি রেকর্ডে সেভ</button>
+                                <button type="button" class="btn btn-sm" onclick="saveLeaveAppToEmployee('Approved')" style="padding:6px 11px; font-size:12px; font-weight:700; background:#16a34a; color:white; border:none; border-radius:5px; cursor:pointer;" title="সরাসরি অনুমোদন করে অটোমেটিক ছুটি রেজিস্টার (ফর্ম ০৮), হাজিরা ও ড্যাশবোর্ডে যোগ করুন">✅ অনুমোদন ও রেজিস্টারে যোগ</button>
+                                <button type="button" class="btn btn-sm" onclick="saveLeaveAppToEmployee('Pending')" style="padding:6px 11px; font-size:12px; font-weight:700; background:#d97706; color:white; border:none; border-radius:5px; cursor:pointer;" title="পেন্ডিং হিসেবে লিভ ম্যানেজমেন্টে জমা দিন (পরে অনুমোদন করলে রেজিস্টারে যাবে)">⏳ পেন্ডিং জমা</button>
+                                <button type="button" class="btn btn-sm" onclick="switchMainModule('leave')" style="padding:6px 10px; font-size:12px; font-weight:700; background:#0891b2; color:white; border:none; border-radius:5px; cursor:pointer;" title="লিভ ম্যানেজমেন্ট প্যানেল খুলুন">🏖️ লিভ ম্যানেজমেন্ট</button>
                                 <button type="button" class="btn btn-sm btn-secondary" onclick="clearLeaveAppCustomFields()" style="padding:6px 10px; font-size:12px;">🔄 খালি ফরম</button>
                                 <button type="button" class="btn btn-sm btn-print" onclick="window.print()" style="padding:6px 14px; font-weight:600;">🖨️ প্রিন্ট</button>
                             </div>
@@ -3800,7 +4020,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261212f"></script>
+    <script src="/static/js/app.js?v=20261213a"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

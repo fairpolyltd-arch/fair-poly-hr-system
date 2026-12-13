@@ -2799,3 +2799,182 @@ td.yellow-bg {
         font-size: 20px;
     }
 }
+
+/* =====================================================================
+   BALANCED 7-CARD DASHBOARD KPI GRID (4 + 3 ON DESKTOP) & LEAVE HUB
+   ===================================================================== */
+.dash-kpi-grid.dash-kpi-grid-7 {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 14px;
+}
+
+.dash-kpi-span-3 {
+    grid-column: span 3;
+}
+
+.dash-kpi-span-4 {
+    grid-column: span 4;
+}
+
+@media (max-width: 1120px) {
+    .dash-kpi-grid.dash-kpi-grid-7 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .dash-kpi-span-3, .dash-kpi-span-4 {
+        grid-column: span 1;
+    }
+}
+
+@media (max-width: 640px) {
+    .dash-kpi-grid.dash-kpi-grid-7 {
+        grid-template-columns: 1fr;
+    }
+}
+
+.lm-wrap {
+    max-width: 1360px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 36px;
+}
+
+.lm-hero {
+    background: linear-gradient(135deg, #0e7490 0%, #0f766e 55%, #1e3a8a 100%);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    box-shadow: 0 8px 24px rgba(14, 116, 144, 0.22);
+}
+
+.lm-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+}
+
+@media (max-width: 960px) {
+    .lm-kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.lm-kpi-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 15px 17px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.lm-kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.09);
+    border-color: #94a3b8;
+}
+
+.lm-kpi-label {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #475569;
+}
+
+.lm-kpi-val {
+    font-size: 26px;
+    font-weight: 800;
+    margin: 6px 0 4px 0;
+    line-height: 1.1;
+}
+
+.lm-kpi-sub {
+    font-size: 11.5px;
+    color: #64748b;
+}
+
+.lm-form-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+}
+
+@media (max-width: 900px) {
+    .lm-form-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.lm-lbl {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 4px;
+}
+
+.lm-input {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 12.5px;
+    background: #ffffff;
+    color: #0f172a;
+    box-sizing: border-box;
+}
+
+.lm-subtabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.lm-subtab {
+    padding: 9px 15px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.lm-subtab:hover {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+}
+
+.lm-subtab.active {
+    background: #0e7490;
+    color: #ffffff;
+    border-color: #0e7490;
+    box-shadow: 0 4px 12px rgba(14, 116, 144, 0.25);
+}
+
+.lm-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.lm-badge-cl { background: #dcfce7; color: #15803d; }
+.lm-badge-sl { background: #fef3c7; color: #b45309; }
+.lm-badge-el { background: #e0f2fe; color: #0369a1; }
+.lm-badge-ml { background: #fce7f3; color: #be185d; }
+.lm-badge-approved { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+.lm-badge-pending { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+.lm-badge-rejected { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+.lm-badge-cancelled { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }

@@ -521,15 +521,23 @@ def get_employee_leave_dates(leave_records_raw, cl=0, sl=0, el=0, start_date_raw
     
     if records:
         for r in records:
-            l_type = r.get('type', 'CL')
+            if not isinstance(r, dict):
+                continue
+            l_type = str(r.get('type') or 'CL').strip().upper()
             days = 0
             try:
-                days = int(to_en_digits(str(r.get('days', 1))))
+                days = int(float(to_en_digits(str(r.get('days', 1)))))
             except Exception:
                 days = 1
-            start_d = parse_date_flexible(r.get('startIso') or r.get('dateBn') or r.get('date'))
-            end_d = parse_date_flexible(r.get('endIso'))
-            if start_d:
+            start_d = parse_date_flexible(r.get('startIso') or r.get('start') or r.get('dateBn') or r.get('date'))
+            end_d = parse_date_flexible(r.get('endIso') or r.get('end'))
+            if start_d and end_d and end_d >= start_d:
+                cur = start_d
+                max_span = min((end_d - start_d).days + 1, 180)
+                for _ in range(max_span):
+                    leave_dates[cur] = l_type
+                    cur += timedelta(days=1)
+            elif start_d:
                 assigned_count = 0
                 cur = start_d
                 max_iter = max(days * 3, 30)
@@ -4561,6 +4569,34 @@ def _build_dashboard_summary():
     except Exception as e:
         print("Dashboard payroll snap error:", e)
 
+    # Leave applications snapshot (Today On Leave, Pending, Upcoming)
+    pending_leave_count = 0
+    upcoming_leave_count = 0
+    approved_apps_today = {}
+    try:
+        _ensure_leave_applications_table(conn)
+        la_rows = cur.execute("""
+            SELECT id, emp_db_id, emp_id_en, emp_name_bn, emp_name_en, section_en,
+                   leave_type, from_date, to_date, days, reason, status
+            FROM leave_applications
+            WHERE status IN ('Approved', 'Pending')
+        """).fetchall()
+        for lar in la_rows:
+            st_la = str(lar['status'] or '')
+            fd = _parse_any_date(lar['from_date'])
+            td_la = _parse_any_date(lar['to_date'] or lar['from_date'])
+            if st_la == 'Pending':
+                pending_leave_count += 1
+            elif st_la == 'Approved' and fd:
+                if not td_la or td_la < fd:
+                    td_la = fd
+                if fd <= today_d <= td_la:
+                    approved_apps_today[str(lar['emp_id_en']).strip()] = dict(lar)
+                elif fd > today_d:
+                    upcoming_leave_count += 1
+    except Exception as e:
+        print("Dashboard leave apps snap error:", e)
+
     conn.close()
 
     # Prepare employee metadata + compliance alerts
@@ -4594,6 +4630,9 @@ def _build_dashboard_summary():
     today_day_shift = 0
     today_night_shift = 0
     today_leave = 0
+    today_leave_list = []
+    today_leave_by_type = {'CL': 0, 'SL': 0, 'EL': 0, 'ML': 0}
+    today_leave_seen = set()
     today_ot = 0.0
     today_punches = 0
     today_late_list = []
@@ -4707,11 +4746,63 @@ def _build_dashboard_summary():
                     sec_map[sec]['today_night'] += 1
                 elif st_code == 'Leave':
                     today_leave += 1
+                    if card not in today_leave_seen:
+                        today_leave_seen.add(card)
+                        app_info = approved_apps_today.get(card)
+                        ltype_cur = (app_info['leave_type'] if app_info else ld.get(today_d, 'CL')) or 'CL'
+                        ltype_cur = str(ltype_cur).upper()
+                        if ltype_cur in today_leave_by_type:
+                            today_leave_by_type[ltype_cur] += 1
+                        f_iso = app_info['from_date'] if app_info else today_str
+                        t_iso = app_info['to_date'] if app_info else today_str
+                        ret_d = (_parse_any_date(t_iso) or today_d) + timedelta(days=1)
+                        if ret_d.weekday() == 4:
+                            ret_d += timedelta(days=1)
+                        today_leave_list.append({
+                            'db_id': db_id,
+                            'card_no': card,
+                            'name': name,
+                            'section': sec,
+                            'leave_type': ltype_cur,
+                            'from_date': f_iso,
+                            'to_date': t_iso,
+                            'return_date': ret_d.strftime('%Y-%m-%d'),
+                            'days': int(app_info['days']) if app_info else 1,
+                            'reason': (app_info['reason'] if app_info else '') or 'অনুমোদিত ছুটি',
+                            'app_id': app_info['id'] if app_info else None
+                        })
                 elif st_code == 'Absent':
                     today_absent += 1
                     sec_map[sec]['today_absent'] += 1
                     today_absent_list.append({
                         'db_id': db_id, 'card_no': card, 'name': name, 'section': sec
+                    })
+
+                # Also include Approved leave_applications overlapping today (e.g. Friday or direct entry)
+                if card in approved_apps_today and card not in today_leave_seen:
+                    today_leave_seen.add(card)
+                    today_leave += 1
+                    app_info = approved_apps_today[card]
+                    ltype_cur = str(app_info.get('leave_type') or 'CL').upper()
+                    if ltype_cur in today_leave_by_type:
+                        today_leave_by_type[ltype_cur] += 1
+                    f_iso = app_info.get('from_date') or today_str
+                    t_iso = app_info.get('to_date') or f_iso
+                    ret_d = (_parse_any_date(t_iso) or today_d) + timedelta(days=1)
+                    if ret_d.weekday() == 4:
+                        ret_d += timedelta(days=1)
+                    today_leave_list.append({
+                        'db_id': db_id,
+                        'card_no': card,
+                        'name': name,
+                        'section': sec,
+                        'leave_type': ltype_cur,
+                        'from_date': f_iso,
+                        'to_date': t_iso,
+                        'return_date': ret_d.strftime('%Y-%m-%d'),
+                        'days': int(app_info.get('days') or 1),
+                        'reason': app_info.get('reason') or 'অনুমোদিত ছুটি',
+                        'app_id': app_info.get('id')
                     })
 
         # B) Current month OT & Previous month OT
@@ -4883,11 +4974,22 @@ def _build_dashboard_summary():
             'day_shift_count': today_day_shift,
             'night_shift_count': today_night_shift,
             'leave_count': today_leave,
+            'leave_by_type': today_leave_by_type,
+            'leave_list': today_leave_list,
+            'pending_leave_count': pending_leave_count,
+            'upcoming_leave_count': upcoming_leave_count,
             'attendance_pct': att_pct_today,
             'today_ot_hours': today_ot,
             'total_punches': today_punches,
             'late_list': today_late_list[:15],
             'absent_list': today_absent_list[:20]
+        },
+        'leave_overview': {
+            'on_leave_today': today_leave,
+            'by_type': today_leave_by_type,
+            'pending_count': pending_leave_count,
+            'upcoming_count': upcoming_leave_count,
+            'today_list': today_leave_list
         },
         'seven_day_trend': [trend_map[td.strftime('%Y-%m-%d')] for td in trend_dates],
         'ot_overview': {
@@ -5001,87 +5103,41 @@ def api_leave_form_template():
 
 @app.route('/api/leave-form/save-to-employee', methods=['POST'])
 def api_leave_form_save_to_employee():
-    """Save an applied leave from Form 16 directly into the employee's leave_records & CL/SL/EL totals."""
+    """Save a Form 16 leave application as Approved (auto-syncing Form 08 Register & Attendance) or Pending."""
     data = request.get_json(silent=True) or {}
     emp_id = str(data.get('emp_id') or '').strip()
     leave_type = str(data.get('leave_type') or '').strip().upper()
     from_date = str(data.get('from_date') or '').strip()
     to_date = str(data.get('to_date') or from_date).strip()
     reason = str(data.get('reason') or '').strip()
+    leave_address = str(data.get('leave_address') or '').strip()
+    approver = str(data.get('approver') or 'ম্যানেজার (এইচ.আর)').strip()
+    reject_reason = str(data.get('reject_reason') or '').strip()
+    req_status = str(data.get('status') or 'Approved').strip().capitalize()
+    if req_status not in ('Approved', 'Pending'):
+        req_status = 'Approved'
     try:
-        days_num = int(float(data.get('days') or 0))
+        days_num = int(float(to_en_digits(str(data.get('days') or 0))))
     except Exception:
         days_num = 0
 
     if not emp_id or not leave_type or not from_date:
         return jsonify({'success': False, 'message': 'অনুগ্রহ করে কর্মী, ছুটির ধরন (CL/SL/EL/ML) এবং শুরুর তারিখ নির্বাচন করুন।'}), 400
 
-    if days_num <= 0:
-        try:
-            d1 = datetime.strptime(from_date, '%Y-%m-%d').date()
-            d2 = datetime.strptime(to_date, '%Y-%m-%d').date()
-            days_num = max(1, (d2 - d1).days + 1)
-        except Exception:
-            days_num = 1
-
-    conn = get_db()
-    row = conn.execute("""
-        SELECT id, name_bn, name_en, leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken
-        FROM employees WHERE emp_id_en = ? OR CAST(id AS TEXT) = ?
-    """, (emp_id, emp_id)).fetchone()
-    if not row:
-        conn.close()
-        return jsonify({'success': False, 'message': 'ডাটাবেজে কর্মী পাওয়া যায়নি।'}), 404
-
-    recs = []
-    if row['leave_records']:
-        try:
-            parsed = json.loads(row['leave_records'])
-            if isinstance(parsed, list):
-                recs = parsed
-        except Exception:
-            recs = []
-
-    # Avoid exact duplicate entry
-    new_rec = {
-        'type': leave_type,
-        'start': from_date,
-        'end': to_date,
-        'days': days_num,
-        'reason': reason
-    }
-    dup = any(r.get('start') == from_date and r.get('end') == to_date and r.get('type') == leave_type for r in recs if isinstance(r, dict))
-    if not dup:
-        recs.append(new_rec)
-
-    cl_t = int(row['leave_cl_taken'] or 0)
-    sl_t = int(row['leave_sl_taken'] or 0)
-    el_t = int(row['leave_el_taken'] or 0)
-    if not dup:
-        if leave_type == 'CL':
-            cl_t += days_num
-        elif leave_type == 'SL':
-            sl_t += days_num
-        elif leave_type == 'EL':
-            el_t += days_num
-
-    conn.execute("""
-        UPDATE employees
-        SET leave_records = ?, leave_cl_taken = ?, leave_sl_taken = ?, leave_el_taken = ?,
-            leave_start_date = ?, leave_end_date = ?, leave_reason = ?
-        WHERE id = ?
-    """, (json.dumps(recs, ensure_ascii=False), cl_t, sl_t, el_t, from_date, to_date, reason, row['id']))
-    conn.commit()
-    conn.close()
-
-    emp_name = row['name_bn'] or row['name_en'] or emp_id
-    return jsonify({
-        'success': True,
-        'leave_cl_taken': cl_t,
-        'leave_sl_taken': sl_t,
-        'leave_el_taken': el_t,
-        'message': f'✅ {emp_name}-এর {days_num} দিনের {leave_type} ছুটি ({from_date} থেকে {to_date}) কর্মীর HR ফাইল ও হাজিরা রেকর্ডে সংরক্ষিত হয়েছে!'
-    })
+    res_payload, code = _create_leave_application_core(
+        emp_id=emp_id,
+        leave_type=leave_type,
+        from_date=from_date,
+        to_date=to_date,
+        days_num=days_num,
+        reason=reason,
+        leave_address=leave_address,
+        status=req_status,
+        approver=approver,
+        reject_reason=reject_reason,
+        source='form16'
+    )
+    return jsonify(res_payload), code
 
 
 # =====================================================================
@@ -5458,6 +5514,606 @@ def api_save_employee_leave_settings():
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': f'✅ {reg_year} সালের প্রথম দিন ও অর্জিত ছুটির সেটিংস সংরক্ষিত হয়েছে!'})
+
+
+# =====================================================================
+# CENTRALIZED LEAVE MANAGEMENT SYSTEM (Dual Workflow: Direct Approve + Pending Queue)
+# Auto-syncs Form 16 <-> Leave Management <-> Form 08 Leave Register <-> Attendance <-> Dashboard
+# =====================================================================
+
+_BN_DIGIT_MAP = str.maketrans('0123456789', '০১২৩৪৫৬৭৮৯')
+
+def _to_bn_digits(val):
+    return str(val).translate(_BN_DIGIT_MAP)
+
+def _safe_int_bn(val, default=0):
+    try:
+        s = to_en_digits(str(val or '').strip())
+        if not s:
+            return default
+        return int(float(s))
+    except Exception:
+        return default
+
+def _iso_to_bn_date(iso_str):
+    dt = _parse_any_date(iso_str)
+    if not dt:
+        return _to_bn_digits(iso_str or '')
+    return _to_bn_digits(dt.strftime('%d.%m.%Y'))
+
+def _format_leave_date_range_bn(from_iso, to_iso):
+    if not to_iso or to_iso == from_iso:
+        return _iso_to_bn_date(from_iso)
+    return f"{_iso_to_bn_date(from_iso)} - {_iso_to_bn_date(to_iso)}"
+
+def _ensure_leave_applications_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS leave_applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            emp_db_id INTEGER,
+            emp_id_en TEXT NOT NULL,
+            emp_name_bn TEXT,
+            emp_name_en TEXT,
+            section_en TEXT,
+            designation_bn TEXT,
+            leave_type TEXT NOT NULL,
+            from_date TEXT NOT NULL,
+            to_date TEXT NOT NULL,
+            days INTEGER NOT NULL,
+            reason TEXT DEFAULT '',
+            leave_address TEXT DEFAULT '',
+            status TEXT DEFAULT 'Approved',
+            approver TEXT DEFAULT 'ম্যানেজার (এইচ.আর)',
+            reject_reason TEXT DEFAULT '',
+            source TEXT DEFAULT 'form16',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            decided_at TEXT
+        )
+    """)
+
+def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
+    """
+    Bidirectionally sync an Approved leave application into employees.leave_records
+    (used by Form 08 Leave Register, Form 16 Balance, Daily Attendance, Payroll, and Dashboard).
+    When action='remove' (Cancel/Reject/Delete), cleanly removes it and recalculates taken totals.
+    """
+    recs = []
+    if emp_row['leave_records']:
+        try:
+            parsed = json.loads(emp_row['leave_records'])
+            if isinstance(parsed, list):
+                recs = [r for r in parsed if isinstance(r, dict)]
+        except Exception:
+            recs = []
+
+    app_id = app_dict.get('id')
+    ltype = str(app_dict.get('leave_type') or 'CL').strip().upper()
+    from_iso = str(app_dict.get('from_date') or '').strip()
+    to_iso = str(app_dict.get('to_date') or from_iso).strip()
+    days_num = max(1, _safe_int_bn(app_dict.get('days'), 1))
+    reason = str(app_dict.get('reason') or '').strip() or 'ছুটি মঞ্জুর'
+    approver = str(app_dict.get('approver') or 'ম্যানেজার (এইচ.আর)').strip()
+    date_bn = _format_leave_date_range_bn(from_iso, to_iso)
+
+    def _matches(r):
+        if app_id is not None and (r.get('app_id') == app_id or str(r.get('id')) == f"la_{app_id}"):
+            return True
+        r_start = r.get('startIso') or r.get('start') or ''
+        r_end = r.get('endIso') or r.get('end') or r_start
+        r_type = str(r.get('type') or '').strip().upper()
+        return (r_start == from_iso and r_end == to_iso and r_type == ltype)
+
+    if action == 'add':
+        entry = {
+            'id': f"la_{app_id}" if app_id is not None else int(datetime.now().timestamp() * 1000),
+            'app_id': app_id,
+            'type': ltype,
+            'days': days_num,
+            'startIso': from_iso,
+            'endIso': to_iso,
+            'start': from_iso,
+            'end': to_iso,
+            'dateBn': date_bn,
+            'reason': reason,
+            'approver': approver,
+            'source': app_dict.get('source') or 'form16'
+        }
+        replaced = False
+        for i, r in enumerate(recs):
+            if _matches(r):
+                recs[i] = entry
+                replaced = True
+                break
+        if not replaced:
+            recs.append(entry)
+    elif action == 'remove':
+        recs = [r for r in recs if not _matches(r)]
+
+    # Sort entries chronologically by startIso
+    recs.sort(key=lambda r: str(r.get('startIso') or r.get('start') or ''))
+
+    # Recalculate current-year CL/SL/EL taken cleanly from leave_records
+    cur_yr = bd_now().year
+    cl_t = 0
+    sl_t = 0
+    el_t = 0
+    for r in recs:
+        rt = str(r.get('type') or '').strip().upper()
+        rd = _safe_int_bn(r.get('days'), 0)
+        sdt = _parse_any_date(r.get('startIso') or r.get('start') or r.get('dateBn') or '')
+        if sdt and sdt.year != cur_yr:
+            continue
+        if rt == 'CL':
+            cl_t += rd
+        elif rt == 'SL':
+            sl_t += rd
+        elif rt == 'EL':
+            el_t += rd
+
+    last_start = recs[-1].get('startIso') or recs[-1].get('start') or '' if recs else ''
+    last_end = recs[-1].get('endIso') or recs[-1].get('end') or '' if recs else ''
+    last_reason = recs[-1].get('reason') or '' if recs else ''
+
+    conn.execute("""
+        UPDATE employees
+        SET leave_records = ?, leave_cl_taken = ?, leave_sl_taken = ?, leave_el_taken = ?,
+            leave_start_date = ?, leave_end_date = ?, leave_reason = ?
+        WHERE id = ?
+    """, (
+        json.dumps(recs, ensure_ascii=False),
+        str(cl_t), str(sl_t), str(el_t),
+        last_start, last_end, last_reason,
+        emp_row['id']
+    ))
+    return recs, cl_t, sl_t, el_t
+
+
+def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_num=0,
+                                   reason='', leave_address='', status='Approved',
+                                   approver='ম্যানেজার (এইচ.আর)', reject_reason='', source='leave_hub'):
+    d1 = _parse_any_date(from_date)
+    d2 = _parse_any_date(to_date or from_date)
+    if not d1:
+        return {'success': False, 'message': 'সঠিক শুরুর তারিখ দিন (YYYY-MM-DD)।'}, 400
+    if not d2 or d2 < d1:
+        d2 = d1
+    from_iso = d1.strftime('%Y-%m-%d')
+    to_iso = d2.strftime('%Y-%m-%d')
+    if days_num <= 0:
+        days_num = max(1, (d2 - d1).days + 1)
+
+    conn = get_db()
+    _ensure_leave_applications_table(conn)
+    _ensure_leave_settings_table(conn)
+    emp_row = conn.execute("""
+        SELECT id, emp_id_en, emp_id_bn, name_bn, name_en, section_en, section_bn,
+               designation_en, designation_bn, joining_date_en, joining_date_bn,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees
+        WHERE emp_id_en = ? OR CAST(id AS TEXT) = ?
+    """, (emp_id, emp_id)).fetchone()
+
+    if not emp_row:
+        conn.close()
+        return {'success': False, 'message': 'ডাটাবেজে কর্মী পাওয়া যায়নি।'}, 404
+
+    # Prevent duplicate active application on identical employee + type + date range
+    existing = conn.execute("""
+        SELECT id, status FROM leave_applications
+        WHERE emp_id_en = ? AND leave_type = ? AND from_date = ? AND to_date = ? AND status IN ('Approved', 'Pending')
+        LIMIT 1
+    """, (emp_row['emp_id_en'], leave_type, from_iso, to_iso)).fetchone()
+
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+    decided_at = now_str if status == 'Approved' else None
+
+    if existing:
+        app_id = existing['id']
+        conn.execute("""
+            UPDATE leave_applications
+            SET days = ?, reason = ?, leave_address = ?, status = ?, approver = ?,
+                reject_reason = ?, decided_at = COALESCE(?, decided_at)
+            WHERE id = ?
+        """, (days_num, reason, leave_address, status, approver, reject_reason, decided_at, app_id))
+    else:
+        cur = conn.execute("""
+            INSERT INTO leave_applications (
+                emp_db_id, emp_id_en, emp_name_bn, emp_name_en, section_en, designation_bn,
+                leave_type, from_date, to_date, days, reason, leave_address,
+                status, approver, reject_reason, source, created_at, decided_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            emp_row['id'], emp_row['emp_id_en'], emp_row['name_bn'], emp_row['name_en'],
+            emp_row['section_en'] or emp_row['section_bn'] or '',
+            emp_row['designation_bn'] or emp_row['designation_en'] or '',
+            leave_type, from_iso, to_iso, days_num, reason, leave_address,
+            status, approver, reject_reason, source, now_str, decided_at
+        ))
+        app_id = cur.lastrowid
+
+    app_dict = {
+        'id': app_id,
+        'leave_type': leave_type,
+        'from_date': from_iso,
+        'to_date': to_iso,
+        'days': days_num,
+        'reason': reason,
+        'approver': approver,
+        'source': source
+    }
+
+    recs = None
+    cl_t = _safe_int_bn(emp_row['leave_cl_taken'], 0)
+    sl_t = _safe_int_bn(emp_row['leave_sl_taken'], 0)
+    el_t = _safe_int_bn(emp_row['leave_el_taken'], 0)
+
+    if status == 'Approved':
+        recs, cl_t, sl_t, el_t = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add')
+
+    conn.commit()
+
+    # Re-fetch updated employee row for live BLA 2006 entitlement response
+    emp_updated = conn.execute("""
+        SELECT id, emp_id_en, name_bn, name_en, section_en, section_bn,
+               designation_en, designation_bn, joining_date_en, joining_date_bn,
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees WHERE id = ?
+    """, (emp_row['id'],)).fetchone()
+    target_yr = d1.year
+    srow = conn.execute(
+        "SELECT year_start_date, prev_el_override FROM employee_leave_settings WHERE emp_id = ? AND reg_year = ?",
+        (emp_updated['emp_id_en'], target_yr)
+    ).fetchone()
+    ent = calculate_employee_leave_entitlement(
+        emp_updated, target_yr,
+        custom_year_start=(srow['year_start_date'] if srow else None),
+        prev_el_override=(srow['prev_el_override'] if srow else None),
+        conn=conn
+    )
+    conn.close()
+
+    emp_name = emp_row['name_bn'] or emp_row['name_en'] or emp_id
+    if status == 'Approved':
+        msg = f'✅ {emp_name}-এর {days_num} দিনের {leave_type} ছুটি ({_format_leave_date_range_bn(from_iso, to_iso)}) অনুমোদিত হয়ে অটোমেটিক ছুটি রেজিস্টার (ফর্ম ০৮), হাজিরা ও ড্যাশবোর্ডে যোগ হয়েছে!'
+    else:
+        msg = f'⏳ {emp_name}-এর {days_num} দিনের {leave_type} ছুটির আবেদন ({_format_leave_date_range_bn(from_iso, to_iso)}) পেন্ডিং তালিকায় জমা হয়েছে। লিভ ম্যানেজমেন্ট থেকে অনুমোদন করলেই রেজিস্টারে যোগ হবে।'
+
+    return {
+        'success': True,
+        'app_id': app_id,
+        'status': status,
+        'emp_db_id': emp_row['id'],
+        'emp_id_en': emp_row['emp_id_en'],
+        'leave_records': recs,
+        'leave_cl_taken': cl_t,
+        'leave_sl_taken': sl_t,
+        'leave_el_taken': el_t,
+        'entitlement': ent,
+        'message': msg
+    }, 200
+
+
+@app.route('/api/leave-management/summary', methods=['GET'])
+def api_leave_management_summary():
+    """Return full Leave Management Hub data: On Leave Today, Pending Queue, Upcoming, and History."""
+    today_d = bd_now().date()
+    ref_date_str = str(request.args.get('date') or '').strip()
+    ref_d = _parse_any_date(ref_date_str) or today_d
+    ref_iso = ref_d.strftime('%Y-%m-%d')
+    status_filter = str(request.args.get('status') or 'all').strip()
+    type_filter = str(request.args.get('type') or 'all').strip().upper()
+    month_filter = str(request.args.get('month') or '').strip()  # YYYY-MM
+    q_filter = str(request.args.get('q') or '').strip().lower()
+
+    conn = get_db()
+    _ensure_leave_applications_table(conn)
+    _ensure_leave_settings_table(conn)
+
+    emp_rows = conn.execute("""
+        SELECT id, emp_id_en, emp_id_bn, name_bn, name_en, section_en, section_bn,
+               designation_bn, designation_en, joining_date_en, joining_date_bn,
+               worker_photo, leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+        FROM employees
+        ORDER BY CAST(emp_id_en AS INTEGER) ASC, id ASC
+    """).fetchall()
+    emp_by_card = {str(r['emp_id_en']).strip(): r for r in emp_rows}
+
+    la_rows = conn.execute("""
+        SELECT * FROM leave_applications
+        ORDER BY
+            CASE status WHEN 'Pending' THEN 0 WHEN 'Approved' THEN 1 ELSE 2 END ASC,
+            from_date DESC, id DESC
+    """).fetchall()
+
+    # Load custom leave settings for current year for fast pending balance calculation
+    cur_yr = ref_d.year
+    settings_map = {}
+    for sr in conn.execute("SELECT emp_id, year_start_date, prev_el_override FROM employee_leave_settings WHERE reg_year = ?", (cur_yr,)).fetchall():
+        settings_map[str(sr['emp_id']).strip()] = sr
+
+    on_leave_today = []
+    on_leave_seen = set()
+    on_leave_by_type = {'CL': 0, 'SL': 0, 'EL': 0, 'ML': 0}
+    pending_list = []
+    upcoming_list = []
+    all_apps = []
+    approved_this_month = 0
+    cur_ym = ref_d.strftime('%Y-%m')
+
+    for r in la_rows:
+        card = str(r['emp_id_en'] or '').strip()
+        er = emp_by_card.get(card)
+        fd = _parse_any_date(r['from_date'])
+        td = _parse_any_date(r['to_date'] or r['from_date'])
+        if fd and (not td or td < fd):
+            td = fd
+        ret_iso = ''
+        if td:
+            rd = td + timedelta(days=1)
+            if rd.weekday() == 4:
+                rd += timedelta(days=1)
+            ret_iso = rd.strftime('%Y-%m-%d')
+
+        item = {
+            'id': r['id'],
+            'emp_db_id': er['id'] if er else r['emp_db_id'],
+            'emp_id_en': card,
+            'name_bn': (er['name_bn'] if er else r['emp_name_bn']) or '',
+            'name_en': (er['name_en'] if er else r['emp_name_en']) or '',
+            'section_en': (er['section_en'] if er else r['section_en']) or '',
+            'designation_bn': (er['designation_bn'] if er else r['designation_bn']) or '',
+            'worker_photo': (er['worker_photo'] if er else '') or '',
+            'leave_type': str(r['leave_type'] or 'CL').upper(),
+            'from_date': r['from_date'],
+            'to_date': r['to_date'] or r['from_date'],
+            'date_range_bn': _format_leave_date_range_bn(r['from_date'], r['to_date'] or r['from_date']),
+            'return_date': ret_iso,
+            'return_date_bn': _iso_to_bn_date(ret_iso) if ret_iso else '',
+            'days': int(r['days'] or 1),
+            'reason': r['reason'] or '',
+            'leave_address': r['leave_address'] or '',
+            'status': r['status'] or 'Approved',
+            'approver': r['approver'] or '',
+            'reject_reason': r['reject_reason'] or '',
+            'source': r['source'] or 'form16',
+            'created_at': r['created_at'] or '',
+            'decided_at': r['decided_at'] or ''
+        }
+
+        st = item['status']
+        if st == 'Approved':
+            if (r['from_date'] or '').startswith(cur_ym):
+                approved_this_month += 1
+            if fd and td and fd <= ref_d <= td:
+                if card not in on_leave_seen:
+                    on_leave_seen.add(card)
+                    on_leave_today.append(item)
+                    if item['leave_type'] in on_leave_by_type:
+                        on_leave_by_type[item['leave_type']] += 1
+            elif fd and fd > ref_d:
+                upcoming_list.append(item)
+        elif st == 'Pending':
+            # Attach live BLA 2006 remaining balance for HR decision-making
+            if er:
+                sr = settings_map.get(card)
+                ent = calculate_employee_leave_entitlement(
+                    er, fd.year if fd else cur_yr,
+                    custom_year_start=(sr['year_start_date'] if sr else None),
+                    prev_el_override=(sr['prev_el_override'] if sr else None),
+                    conn=conn
+                )
+                item['balance'] = {
+                    'CL': ent['cl_balance'],
+                    'SL': ent['sl_balance'],
+                    'EL': ent['el_balance']
+                }
+            pending_list.append(item)
+
+        # Apply history filters
+        ok = True
+        if status_filter != 'all' and st.lower() != status_filter.lower():
+            ok = False
+        if type_filter != 'ALL' and item['leave_type'] != type_filter:
+            ok = False
+        if month_filter and not (item['from_date'].startswith(month_filter) or item['to_date'].startswith(month_filter)):
+            ok = False
+        if q_filter:
+            hay = f"{card} {item['name_bn']} {item['name_en']} {item['section_en']} {item['reason']}".lower()
+            if q_filter not in hay:
+                ok = False
+        if ok:
+            all_apps.append(item)
+
+    # Also detect any direct Form 08 leave_records overlapping ref_d not yet in leave_applications
+    for er in emp_rows:
+        card = str(er['emp_id_en'] or '').strip()
+        if card in on_leave_seen or not er['leave_records']:
+            continue
+        try:
+            recs = json.loads(er['leave_records'])
+            if not isinstance(recs, list):
+                continue
+        except Exception:
+            continue
+        for rec in recs:
+            if not isinstance(rec, dict):
+                continue
+            fd = _parse_any_date(rec.get('startIso') or rec.get('start') or rec.get('dateBn') or '')
+            td = _parse_any_date(rec.get('endIso') or rec.get('end') or '')
+            days_r = max(1, _safe_int_bn(rec.get('days'), 1))
+            if fd and not td:
+                td = fd + timedelta(days=days_r - 1)
+            if fd and td and fd <= ref_d <= td:
+                on_leave_seen.add(card)
+                ltype_r = str(rec.get('type') or 'CL').upper()
+                rd = td + timedelta(days=1)
+                if rd.weekday() == 4:
+                    rd += timedelta(days=1)
+                on_leave_today.append({
+                    'id': None,
+                    'emp_db_id': er['id'],
+                    'emp_id_en': card,
+                    'name_bn': er['name_bn'] or '',
+                    'name_en': er['name_en'] or '',
+                    'section_en': er['section_en'] or '',
+                    'designation_bn': er['designation_bn'] or er['designation_en'] or '',
+                    'worker_photo': er['worker_photo'] or '',
+                    'leave_type': ltype_r,
+                    'from_date': fd.strftime('%Y-%m-%d'),
+                    'to_date': td.strftime('%Y-%m-%d'),
+                    'date_range_bn': _format_leave_date_range_bn(fd.strftime('%Y-%m-%d'), td.strftime('%Y-%m-%d')),
+                    'return_date': rd.strftime('%Y-%m-%d'),
+                    'return_date_bn': _iso_to_bn_date(rd.strftime('%Y-%m-%d')),
+                    'days': days_r,
+                    'reason': rec.get('reason') or 'রেজিস্টার এন্ট্রি',
+                    'status': 'Approved',
+                    'source': 'register'
+                })
+                if ltype_r in on_leave_by_type:
+                    on_leave_by_type[ltype_r] += 1
+                break
+
+    upcoming_list.sort(key=lambda x: x['from_date'])
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'ref_date': ref_iso,
+        'ref_date_bn': _iso_to_bn_date(ref_iso),
+        'counts': {
+            'on_leave_today': len(on_leave_today),
+            'pending': len(pending_list),
+            'upcoming': len(upcoming_list),
+            'approved_this_month': approved_this_month,
+            'total_applications': len(la_rows)
+        },
+        'on_leave_by_type': on_leave_by_type,
+        'on_leave_today': on_leave_today,
+        'pending_list': pending_list,
+        'upcoming_list': upcoming_list,
+        'applications': all_apps
+    })
+
+
+@app.route('/api/leave-management/applications', methods=['POST'])
+def api_leave_management_create():
+    data = request.get_json(silent=True) or {}
+    emp_id = str(data.get('emp_id') or '').strip()
+    leave_type = str(data.get('leave_type') or '').strip().upper()
+    from_date = str(data.get('from_date') or '').strip()
+    to_date = str(data.get('to_date') or from_date).strip()
+    reason = str(data.get('reason') or '').strip()
+    leave_address = str(data.get('leave_address') or '').strip()
+    approver = str(data.get('approver') or 'ম্যানেজার (এইচ.আর)').strip()
+    req_status = str(data.get('status') or 'Approved').strip().capitalize()
+    if req_status not in ('Approved', 'Pending'):
+        req_status = 'Approved'
+    days_num = _safe_int_bn(data.get('days'), 0)
+
+    if not emp_id or not leave_type or not from_date:
+        return jsonify({'success': False, 'message': 'কর্মী, ছুটির ধরন এবং শুরুর তারিখ অবশ্যই দিতে হবে।'}), 400
+
+    payload, code = _create_leave_application_core(
+        emp_id=emp_id,
+        leave_type=leave_type,
+        from_date=from_date,
+        to_date=to_date,
+        days_num=days_num,
+        reason=reason,
+        leave_address=leave_address,
+        status=req_status,
+        approver=approver,
+        source=str(data.get('source') or 'leave_hub')
+    )
+    return jsonify(payload), code
+
+
+@app.route('/api/leave-management/applications/<int:app_id>/decision', methods=['POST'])
+def api_leave_management_decision(app_id):
+    data = request.get_json(silent=True) or {}
+    action = str(data.get('action') or '').strip().lower()
+    reject_reason = str(data.get('reject_reason') or '').strip()
+    approver = str(data.get('approver') or 'ম্যানেজার (এইচ.আর)').strip()
+
+    if action not in ('approve', 'reject', 'cancel'):
+        return jsonify({'success': False, 'message': 'সঠিক অ্যাকশন দিন (approve / reject / cancel)।'}), 400
+
+    conn = get_db()
+    _ensure_leave_applications_table(conn)
+    app_row = conn.execute("SELECT * FROM leave_applications WHERE id = ?", (app_id,)).fetchone()
+    if not app_row:
+        conn.close()
+        return jsonify({'success': False, 'message': 'ছুটির আবেদন পাওয়া যায়নি।'}), 404
+
+    emp_row = conn.execute("""
+        SELECT id, emp_id_en, name_bn, name_en, leave_records,
+               leave_cl_taken, leave_sl_taken, leave_el_taken
+        FROM employees WHERE emp_id_en = ? OR id = ?
+    """, (app_row['emp_id_en'], app_row['emp_db_id'])).fetchone()
+
+    prev_status = app_row['status']
+    new_status = 'Approved' if action == 'approve' else ('Rejected' if action == 'reject' else 'Cancelled')
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+
+    conn.execute("""
+        UPDATE leave_applications
+        SET status = ?, approver = ?, reject_reason = ?, decided_at = ?
+        WHERE id = ?
+    """, (new_status, approver, reject_reason, now_str, app_id))
+
+    recs = None
+    if emp_row:
+        app_dict = dict(app_row)
+        app_dict['approver'] = approver
+        if new_status == 'Approved':
+            recs, _, _, _ = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add')
+        elif prev_status == 'Approved':
+            recs, _, _, _ = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='remove')
+
+    conn.commit()
+    conn.close()
+
+    emp_name = app_row['emp_name_bn'] or app_row['emp_name_en'] or app_row['emp_id_en']
+    if new_status == 'Approved':
+        msg = f'✅ {emp_name}-এর {app_row["days"]} দিনের {app_row["leave_type"]} ছুটি অনুমোদিত হয়ে অটোমেটিক ফর্ম ০৮ (ছুটি রেজিস্টার) ও ড্যাশবোর্ডে যুক্ত হয়েছে!'
+    elif new_status == 'Rejected':
+        msg = f'❌ {emp_name}-এর ছুটির আবেদন প্রত্যাখ্যান করা হয়েছে।'
+    else:
+        msg = f'↩️ {emp_name}-এর ছুটি বাতিল করা হয়েছে এবং ছুটি রেজিস্টার থেকে ব্যালেন্স ফেরত দেওয়া হয়েছে!'
+
+    return jsonify({
+        'success': True,
+        'app_id': app_id,
+        'status': new_status,
+        'emp_db_id': emp_row['id'] if emp_row else app_row['emp_db_id'],
+        'emp_id_en': app_row['emp_id_en'],
+        'leave_records': recs,
+        'message': msg
+    })
+
+
+@app.route('/api/leave-management/applications/<int:app_id>', methods=['DELETE'])
+def api_leave_management_delete(app_id):
+    conn = get_db()
+    _ensure_leave_applications_table(conn)
+    app_row = conn.execute("SELECT * FROM leave_applications WHERE id = ?", (app_id,)).fetchone()
+    if not app_row:
+        conn.close()
+        return jsonify({'success': False, 'message': 'ছুটির রেকর্ড পাওয়া যায়নি।'}), 404
+
+    if app_row['status'] == 'Approved':
+        emp_row = conn.execute("""
+            SELECT id, emp_id_en, name_bn, name_en, leave_records,
+                   leave_cl_taken, leave_sl_taken, leave_el_taken
+            FROM employees WHERE emp_id_en = ? OR id = ?
+        """, (app_row['emp_id_en'], app_row['emp_db_id'])).fetchone()
+        if emp_row:
+            _sync_leave_app_to_employee(conn, emp_row, dict(app_row), action='remove')
+
+    conn.execute("DELETE FROM leave_applications WHERE id = ?", (app_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'message': '🗑️ ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলা হয়েছে এবং রেজিস্টার আপডেট হয়েছে।'})
 
 def open_browser(port=5050):
     try:

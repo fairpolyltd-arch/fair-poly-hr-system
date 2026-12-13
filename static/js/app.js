@@ -168,7 +168,9 @@ function switchTab(index) {
     const btnPersonal = document.getElementById('btnTopPersonal');
     const btnSalary = document.getElementById('btnTopSalary');
     const btnDaily = document.getElementById('btnTopDaily');
+    const btnLeave = document.getElementById('btnTopLeave');
     if (btnDashboard) btnDashboard.classList.toggle('active', index === 18);
+    if (btnLeave) btnLeave.classList.toggle('active', index === 19);
     if (btnPersonal && btnSalary && btnDaily) {
         btnPersonal.classList.toggle('active', index < 14 || index === 16 || index === 17);
         btnSalary.classList.toggle('active', index === 14);
@@ -178,12 +180,16 @@ function switchTab(index) {
     const sideDashboard = document.getElementById('sideBtnDashboard');
     const sideSalary = document.getElementById('sideBtnSalary');
     const sideDaily = document.getElementById('sideBtnDaily');
+    const sideLeave = document.getElementById('sideBtnLeave');
     if (sideDashboard) sideDashboard.classList.toggle('active', index === 18);
     if (sideSalary) sideSalary.classList.toggle('active', index === 14);
     if (sideDaily) sideDaily.classList.toggle('active', index === 15);
+    if (sideLeave) sideLeave.classList.toggle('active', index === 19);
 
     if (index === 18) {
         loadDashboard();
+    } else if (index === 19) {
+        loadLeaveManagement();
     } else if (index === 14) {
         fetchPayrollData();
     } else if (index === 15) {
@@ -205,6 +211,8 @@ function switchTab(index) {
     if (mobileDocName) {
         if (index === 18) {
             mobileDocName.textContent = 'মাস্টার ড্যাশবোর্ড';
+        } else if (index === 19) {
+            mobileDocName.textContent = 'লিভ ম্যানেজমেন্ট ও ছুটি রেজিস্টার';
         } else if (index === 14) {
             mobileDocName.textContent = 'মাসিক স্যালারি ও অ্যাটেন্ডেন্স শিট';
         } else if (index === 15) {
@@ -251,8 +259,10 @@ function closeMobileSidebar() {
 function switchMainModule(moduleName) {
     if (moduleName === 'dashboard') {
         switchTab(18);
+    } else if (moduleName === 'leave') {
+        switchTab(19);
     } else if (moduleName === 'personal') {
-        // If coming from dashboard, salary or daily, restore master entry or last active personal tab
+        // If coming from dashboard, salary, daily or leave, restore master entry or last active personal tab
         let target = (currentTabIndex < 14 || currentTabIndex === 16 || currentTabIndex === 17) ? currentTabIndex : 0;
         switchTab(target);
     } else if (moduleName === 'salary') {
@@ -1766,20 +1776,23 @@ async function resetLeaveFormTemplate() {
     }
 }
 
-async function saveLeaveAppToEmployee() {
+async function saveLeaveAppToEmployee(mode = 'Approved') {
     const empId = (document.getElementById('emp_id_en')?.value || '').trim();
     const leaveType = (document.getElementById('laTypeSelect')?.value || '').trim();
     const fromDate = (document.getElementById('laFromDateInput')?.value || '').trim();
     const toDate = (document.getElementById('laToDateInput')?.value || fromDate).trim();
     const daysRaw = toEnNum(document.getElementById('laDaysInput')?.value || '');
     const reason = (document.getElementById('laReasonInput')?.value || '').trim();
+    const leaveAddress = (document.getElementById('laAddressInput')?.value || '').trim();
+    const rejectReason = (document.getElementById('laRejectReasonInput')?.value || '').trim();
+    const reqStatus = (mode === 'Pending') ? 'Pending' : 'Approved';
 
     if (!empId) {
         alert('⚠️ অনুগ্রহ করে আগে একজন কর্মী নির্বাচন করুন।');
         return;
     }
     if (!leaveType || !fromDate) {
-        alert('⚠️ ছুটি সেভ করতে অনুগ্রহ করে "ছুটির ধরন (CL/SL/EL/ML)" এবং "ছুটির শুরু (From)" তারিখ দিন।');
+        alert('⚠️ ছুটি জমা দিতে অনুগ্রহ করে "ছুটির ধরন (CL/SL/EL/ML)" এবং "ছুটির শুরু (From)" তারিখ দিন।');
         return;
     }
 
@@ -1793,19 +1806,30 @@ async function saveLeaveAppToEmployee() {
                 from_date: fromDate,
                 to_date: toDate,
                 days: parseInt(daysRaw, 10) || 0,
-                reason: reason
+                reason: reason,
+                leave_address: leaveAddress,
+                reject_reason: rejectReason,
+                status: reqStatus
             })
         });
         const data = await res.json();
         if (data.success) {
-            // Update local form inputs for CL/SL/EL so balance updates immediately
+            if (Array.isArray(data.leave_records)) {
+                currentLeaveRecords = data.leave_records;
+                renderLeaveModule();
+            }
             const clEl = document.getElementById('leave_cl_taken');
             const slEl = document.getElementById('leave_sl_taken');
             const elEl = document.getElementById('leave_el_taken');
             if (clEl && data.leave_cl_taken !== undefined) clEl.value = data.leave_cl_taken;
             if (slEl && data.leave_sl_taken !== undefined) slEl.value = data.leave_sl_taken;
             if (elEl && data.leave_el_taken !== undefined) elEl.value = data.leave_el_taken;
+            if (data.entitlement) {
+                currentLeaveEntitlement = data.entitlement;
+            }
             updateAllDocumentsFromForm();
+            // Refresh dashboard/badges silently in background
+            refreshLeaveBadgesSilent();
             alert(data.message);
         } else {
             alert(`⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
@@ -5337,6 +5361,11 @@ function renderDashboard(data) {
     setTxt('dashKpiTotalEmp', `${wf.total_employees || 0} জন`);
     setTxt('dashKpiTotalEmpMeta', `ছবি সংযুক্ত: ${wf.with_photo || 0}/${wf.total_employees || 0} জন • তালিকা দেখুন →`);
 
+    const lo = data.leave_overview || {};
+    const leaveTodayCnt = lo.on_leave_today ?? att.leave_count ?? 0;
+    const leavePendingCnt = lo.pending_count ?? att.pending_leave_count ?? 0;
+    const lbt = lo.by_type || att.leave_by_type || {};
+
     if (att.is_friday) {
         setTxt('dashKpiPresent', `শুক্রবার ছুটি`);
         setHtml('dashKpiAttChips', `<span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">🏖️ সাপ্তাহিক ছুটি</span> <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">ডিউটি: ${att.present_count || 0} জন</span>`);
@@ -5345,8 +5374,15 @@ function renderDashboard(data) {
         setHtml('dashKpiAttChips', `
             <span class="dash-mini-chip" style="background:#fef3c7; color:#b45309;" onclick="event.stopPropagation(); dashGoDailyAtt('Late')">⏰ বিলম্ব: ${att.late_count || 0}</span>
             <span class="dash-mini-chip" style="background:#fee2e2; color:#b91c1c;" onclick="event.stopPropagation(); dashGoDailyAtt('Absent')">❌ অনুপস্থিত: ${att.absent_count || 0}</span>
+            <span class="dash-mini-chip" style="background:#ecfeff; color:#0e7490;" onclick="event.stopPropagation(); switchMainModule('leave')">🏖️ ছুটি: ${leaveTodayCnt}</span>
         `);
     }
+
+    // Card 3: On Leave Today
+    setTxt('dashKpiOnLeave', `${toBnNum(leaveTodayCnt)} জন`);
+    const pendText = leavePendingCnt > 0 ? ` • <strong style="color:#b45309;">⏳ পেন্ডিং: ${toBnNum(leavePendingCnt)}</strong>` : '';
+    setHtml('dashKpiOnLeaveMeta', `CL: ${toBnNum(lbt.CL || 0)} • SL: ${toBnNum(lbt.SL || 0)} • EL: ${toBnNum(lbt.EL || 0)}${pendText} →`);
+    updateLeaveNavBadges(leaveTodayCnt, leavePendingCnt);
 
     setTxt('dashKpiShifts', `☀️ ${att.day_shift_count || 0} / 🌙 ${att.night_shift_count || 0}`);
     setTxt('dashKpiShiftMeta', `আজকের পাঞ্চ: ${att.total_punches || 0} টি • আজকের ওটি: ${att.today_ot_hours || 0} ঘণ্টা →`);
@@ -5515,15 +5551,18 @@ function renderDashboardSectionTable(sections) {
 }
 
 function switchDashWatchList(mode) {
-    currentDashWatchMode = mode === 'absent' ? 'absent' : 'late';
+    currentDashWatchMode = (mode === 'absent' || mode === 'leave') ? mode : 'late';
     const bLate = document.getElementById('dashBtnWatchLate');
     const bAbs = document.getElementById('dashBtnWatchAbsent');
+    const bLeave = document.getElementById('dashBtnWatchLeave');
+    const resetBtn = (b) => { if (b) { b.style.background = '#f1f5f9'; b.style.borderColor = '#cbd5e1'; b.style.color = '#1e293b'; } };
+    resetBtn(bLate); resetBtn(bAbs); resetBtn(bLeave);
     if (currentDashWatchMode === 'absent') {
-        if (bLate) { bLate.style.background = '#f1f5f9'; bLate.style.borderColor = '#cbd5e1'; bLate.style.color = '#1e293b'; }
         if (bAbs) { bAbs.style.background = '#fee2e2'; bAbs.style.borderColor = '#ef4444'; bAbs.style.color = '#991b1b'; }
+    } else if (currentDashWatchMode === 'leave') {
+        if (bLeave) { bLeave.style.background = '#ecfeff'; bLeave.style.borderColor = '#0891b2'; bLeave.style.color = '#0e7490'; }
     } else {
         if (bLate) { bLate.style.background = '#fef3c7'; bLate.style.borderColor = '#f59e0b'; bLate.style.color = '#92400e'; }
-        if (bAbs) { bAbs.style.background = '#f1f5f9'; bAbs.style.borderColor = '#cbd5e1'; bAbs.style.color = '#1e293b'; }
     }
     renderDashboardWatchList();
 }
@@ -5532,7 +5571,32 @@ function renderDashboardWatchList() {
     const box = document.getElementById('dashWatchListBody');
     if (!box || !currentDashboardData) return;
     const att = currentDashboardData.today_attendance || {};
+    const lo = currentDashboardData.leave_overview || {};
     const curMonth = (currentDashboardData.meta && currentDashboardData.meta.current_month) || '';
+
+    const bLeave = document.getElementById('dashBtnWatchLeave');
+    const leaveList = lo.today_list || att.leave_list || [];
+    if (bLeave) bLeave.innerText = `🏖️ ছুটি (${leaveList.length})`;
+
+    if (currentDashWatchMode === 'leave') {
+        if (!leaveList.length) {
+            box.innerHTML = `<div style="padding:18px; text-align:center; color:#0e7490; font-weight:600; font-size:12.5px;">🏖️ আজ কোনো কর্মী ছুটিতে নেই। <br><a href="javascript:void(0)" onclick="switchMainModule('leave')" style="color:#0284c7; text-decoration:underline; font-size:12px;">লিভ ম্যানেজমেন্ট খুলুন →</a></div>`;
+            return;
+        }
+        box.innerHTML = leaveList.map(w => `
+            <div class="dash-list-item" onclick="openEmpLeaveRegisterFromHub(${w.db_id})">
+                <div>
+                    <strong style="color:#0f172a;">${w.name}</strong>
+                    <div style="font-size:11px; color:#64748b;">ID: ${w.card_no} • ${w.section} • ${w.from_date} → ${w.to_date}</div>
+                </div>
+                <span style="background:#ecfeff; color:#0e7490; border:1px solid #a5f3fc; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px; white-space:nowrap;">
+                    ${w.leave_type} (${toBnNum(w.days)} দিন)
+                </span>
+            </div>
+        `).join('');
+        return;
+    }
+
     const list = currentDashWatchMode === 'absent' ? (att.absent_list || []) : (att.late_list || []);
 
     if (!list.length) {
@@ -5749,3 +5813,579 @@ document.addEventListener('keydown', function(e) {
         }
     }
 });
+
+// =====================================================================
+// CENTRALIZED LEAVE MANAGEMENT HUB (TAB 19) — AUTO-SYNC WITH FORM 08 & DASHBOARD
+// =====================================================================
+
+let _lmData = null;
+let _lmActiveSubTab = 'today';
+let _lmSelectedEmpEnt = null;
+
+function updateLeaveNavBadges(onLeaveCnt, pendingCnt) {
+    const topPill = document.getElementById('topLeaveBadgePill');
+    const sideBadge = document.getElementById('sideLeaveBadge');
+    if (topPill) {
+        if (pendingCnt > 0) {
+            topPill.style.background = '#d97706';
+            topPill.innerText = `ছুটি: ${toBnNum(onLeaveCnt)} | ⏳ ${toBnNum(pendingCnt)}`;
+        } else {
+            topPill.style.background = '#0891b2';
+            topPill.innerText = `ছুটি: ${toBnNum(onLeaveCnt)}`;
+        }
+    }
+    if (sideBadge) {
+        sideBadge.style.background = pendingCnt > 0 ? '#d97706' : '#0891b2';
+        sideBadge.innerText = pendingCnt > 0 ? `${toBnNum(onLeaveCnt)} (+${toBnNum(pendingCnt)})` : toBnNum(onLeaveCnt);
+    }
+}
+
+async function refreshLeaveBadgesSilent() {
+    try {
+        const res = await fetch('/api/leave-management/summary');
+        const data = await res.json();
+        if (data && data.success && data.counts) {
+            updateLeaveNavBadges(data.counts.on_leave_today || 0, data.counts.pending || 0);
+        }
+    } catch (e) {}
+}
+
+function toggleLmQuickEntry() {
+    const card = document.getElementById('lmQuickEntryCard');
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const sel = document.getElementById('lmEmpSelect');
+    if (sel) sel.focus();
+}
+
+function _populateLmEmployeeDropdown() {
+    const sel = document.getElementById('lmEmpSelect');
+    if (!sel) return;
+    const prev = sel.value;
+    const list = (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees)) ? allEmployees : [];
+    sel.innerHTML = '<option value="">-- কর্মী নির্বাচন করুন --</option>' + list.map(e => {
+        const eid = e.emp_id_en || e.id;
+        const name = e.name_bn || e.name_en || '';
+        const sec = e.section_en || e.section_bn || '';
+        return `<option value="${eid}" data-dbid="${e.id}">${eid} — ${name} (${sec})</option>`;
+    }).join('');
+    if (prev) sel.value = prev;
+}
+
+function _initLmDefaultDates() {
+    const todayIso = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+    const refIn = document.getElementById('lmRefDateInput');
+    if (refIn && !refIn.value) refIn.value = todayIso;
+    const fIn = document.getElementById('lmFromDate');
+    const tIn = document.getElementById('lmToDate');
+    if (fIn && !fIn.value) fIn.value = todayIso;
+    if (tIn && !tIn.value) tIn.value = todayIso;
+}
+
+async function loadLeaveManagement(forceRefresh = false) {
+    _initLmDefaultDates();
+    if ((!allEmployees || !allEmployees.length) && typeof fetchEmployees === 'function') {
+        try { await fetchEmployees(); } catch (e) {}
+    }
+    _populateLmEmployeeDropdown();
+
+    const refDate = document.getElementById('lmRefDateInput')?.value || '';
+    const qs = refDate ? `?date=${encodeURIComponent(refDate)}` : '';
+    try {
+        const res = await fetch(`/api/leave-management/summary${qs}`);
+        const data = await res.json();
+        if (!data.success) return;
+        _lmData = data;
+
+        const c = data.counts || {};
+        const bt = data.on_leave_by_type || {};
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+
+        setTxt('lmKpiToday', `${toBnNum(c.on_leave_today || 0)} জন`);
+        setTxt('lmKpiTodaySub', `CL: ${toBnNum(bt.CL || 0)} • SL: ${toBnNum(bt.SL || 0)} • EL: ${toBnNum(bt.EL || 0)} • ML: ${toBnNum(bt.ML || 0)}`);
+        setTxt('lmKpiPending', `${toBnNum(c.pending || 0)} টি`);
+        setTxt('lmKpiUpcoming', `${toBnNum(c.upcoming || 0)} টি`);
+        setTxt('lmKpiMonthApproved', `${toBnNum(c.approved_this_month || 0)} টি`);
+        setTxt('lmKpiTotalSub', `মোট আবেদন রেকর্ড: ${toBnNum(c.total_applications || 0)} টি`);
+        setTxt('lmTodayDateHeading', data.ref_date_bn || data.ref_date || '');
+
+        setTxt('lmCntToday', toBnNum(c.on_leave_today || 0));
+        setTxt('lmCntPending', toBnNum(c.pending || 0));
+        setTxt('lmCntUpcoming', toBnNum(c.upcoming || 0));
+        setTxt('lmCntHistory', toBnNum((data.applications || []).length));
+
+        updateLeaveNavBadges(c.on_leave_today || 0, c.pending || 0);
+
+        renderLmTodayTable();
+        renderLmPendingTable();
+        renderLmUpcomingTable();
+        renderLmHistoryTable();
+    } catch (e) {
+        console.error('Leave Management load error:', e);
+    }
+}
+
+function switchLmSubTab(tabKey) {
+    _lmActiveSubTab = tabKey;
+    const map = {
+        today: ['lmTabBtnToday', 'lmViewToday'],
+        pending: ['lmTabBtnPending', 'lmViewPending'],
+        upcoming: ['lmTabBtnUpcoming', 'lmViewUpcoming'],
+        history: ['lmTabBtnHistory', 'lmViewHistory']
+    };
+    Object.keys(map).forEach(k => {
+        const [btnId, viewId] = map[k];
+        const btn = document.getElementById(btnId);
+        const view = document.getElementById(viewId);
+        if (btn) btn.classList.toggle('active', k === tabKey);
+        if (view) view.style.display = (k === tabKey) ? 'block' : 'none';
+    });
+}
+
+function _lmTypeBadge(t) {
+    const k = String(t || 'CL').toUpperCase();
+    const cls = k === 'SL' ? 'lm-badge-sl' : (k === 'EL' ? 'lm-badge-el' : (k === 'ML' ? 'lm-badge-ml' : 'lm-badge-cl'));
+    const names = { CL: 'CL (নৈমিত্তিক)', SL: 'SL (অসুস্থতা)', EL: 'EL (অর্জিত)', ML: 'ML (মাতৃত্ব)' };
+    return `<span class="lm-badge ${cls}">${names[k] || k}</span>`;
+}
+
+function _lmStatusBadge(st) {
+    const map = {
+        Approved: ['lm-badge-approved', '✅ অনুমোদিত'],
+        Pending: ['lm-badge-pending', '⏳ পেন্ডিং'],
+        Rejected: ['lm-badge-rejected', '❌ প্রত্যাখ্যাত'],
+        Cancelled: ['lm-badge-cancelled', '↩️ বাতিল']
+    };
+    const [cls, lbl] = map[st] || ['lm-badge-cancelled', st];
+    return `<span class="lm-badge ${cls}">${lbl}</span>`;
+}
+
+function renderLmTodayTable() {
+    const box = document.getElementById('lmTodayContainer');
+    if (!box || !_lmData) return;
+    const list = _lmData.on_leave_today || [];
+    if (!list.length) {
+        box.innerHTML = `<div style="padding:26px; text-align:center; color:#0e7490; font-weight:600; font-size:13.5px;">🏖️ এই তারিখে (${_lmData.ref_date_bn || ''}) কোনো কর্মী অনুমোদিত ছুটিতে নেই।</div>`;
+        return;
+    }
+    box.innerHTML = `
+        <table class="dash-table">
+            <thead>
+                <tr>
+                    <th style="text-align:left;">কর্মী ও আইডি</th>
+                    <th>সেকশন</th>
+                    <th>ছুটির ধরন</th>
+                    <th>ছুটির তারিখ</th>
+                    <th>মোট দিন</th>
+                    <th>কাজে ফিরবেন</th>
+                    <th style="text-align:left;">কারণ</th>
+                    <th>অ্যাকশন</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${list.map(w => `
+                    <tr>
+                        <td style="text-align:left;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                ${w.worker_photo ? `<img src="${w.worker_photo}" style="width:30px; height:30px; border-radius:50%; object-fit:cover; border:1px solid #cbd5e1;">` : `<span style="width:30px; height:30px; border-radius:50%; background:#e2e8f0; display:inline-flex; align-items:center; justify-content:center; font-size:13px;">👤</span>`}
+                                <div>
+                                    <strong style="color:#0f172a;">${w.name_bn || w.name_en}</strong>
+                                    <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.designation_bn || ''}</div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>${w.section_en || '-'}</td>
+                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td style="font-weight:700; color:#0f172a;">${w.date_range_bn}</td>
+                        <td><strong>${toBnNum(w.days)} দিন</strong></td>
+                        <td style="color:#15803d; font-weight:700;">${w.return_date_bn || '-'}</td>
+                        <td style="text-align:left; max-width:200px;">${w.reason || '-'}</td>
+                        <td style="white-space:nowrap;">
+                            <button type="button" class="dash-link-btn" onclick="openEmpLeaveRegisterFromHub(${w.emp_db_id})" title="ফর্ম ০৮ ছুটি রেজিস্টার দেখুন">📋 রেজিস্টার</button>
+                            <button type="button" class="dash-link-btn" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})' title="ফর্ম ১৬ প্রিন্ট করুন">📝 ফর্ম ১৬</button>
+                            ${w.id ? `<button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="decideLeaveApplication(${w.id}, 'cancel')" title="ছুটি বাতিল করে ব্যালেন্স ফেরত দিন">↩️ বাতিল</button>` : ''}
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function renderLmPendingTable() {
+    const box = document.getElementById('lmPendingContainer');
+    if (!box || !_lmData) return;
+    const list = _lmData.pending_list || [];
+    if (!list.length) {
+        box.innerHTML = `<div style="padding:26px; text-align:center; color:#15803d; font-weight:600; font-size:13.5px;">✅ অনুমোদনের অপেক্ষায় কোনো পেন্ডিং ছুটির আবেদন নেই।</div>`;
+        return;
+    }
+    box.innerHTML = `
+        <table class="dash-table">
+            <thead>
+                <tr>
+                    <th style="text-align:left;">আবেদনকারী</th>
+                    <th>ছুটির ধরন</th>
+                    <th>তারিখ ও দিন</th>
+                    <th>অবশিষ্ট ব্যালেন্স (শ্রম আইন)</th>
+                    <th style="text-align:left;">কারণ</th>
+                    <th>অনুমোদন অ্যাকশন</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${list.map(w => {
+                    const b = w.balance || {};
+                    const remVal = b[w.leave_type];
+                    const overWarn = (remVal !== undefined && w.days > remVal) ? `<div style="color:#b91c1c; font-size:10.5px; font-weight:700;">⚠️ ব্যালেন্সের চেয়ে বেশি!</div>` : '';
+                    return `
+                        <tr>
+                            <td style="text-align:left;">
+                                <strong style="color:#0f172a;">${w.name_bn || w.name_en}</strong>
+                                <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.section_en || ''}</div>
+                            </td>
+                            <td>${_lmTypeBadge(w.leave_type)}</td>
+                            <td><strong>${w.date_range_bn}</strong><div style="font-size:11px; color:#475569;">মোট ${toBnNum(w.days)} দিন</div></td>
+                            <td>
+                                <span style="font-size:11.5px; color:#1e3a8a; font-weight:700;">
+                                    CL: ${toBnNum(b.CL ?? '-')} • SL: ${toBnNum(b.SL ?? '-')} • EL: ${toBnNum(b.EL ?? '-')}
+                                </span>
+                                ${overWarn}
+                            </td>
+                            <td style="text-align:left; max-width:200px;">${w.reason || '-'}</td>
+                            <td style="white-space:nowrap;">
+                                <button type="button" class="btn btn-sm" onclick="decideLeaveApplication(${w.id}, 'approve')" style="background:#16a34a; color:white; border:none; padding:5px 10px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">✅ অনুমোদন (রেজিস্টারে যোগ)</button>
+                                <button type="button" class="btn btn-sm" onclick="decideLeaveApplication(${w.id}, 'reject')" style="background:#dc2626; color:white; border:none; padding:5px 9px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer; margin-left:4px;">❌ প্রত্যাখ্যান</button>
+                                <button type="button" class="dash-link-btn" style="margin-left:4px;" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})'>📝 ফর্ম ১৬</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function renderLmUpcomingTable() {
+    const box = document.getElementById('lmUpcomingContainer');
+    if (!box || !_lmData) return;
+    const list = _lmData.upcoming_list || [];
+    if (!list.length) {
+        box.innerHTML = `<div style="padding:26px; text-align:center; color:#64748b; font-size:13px;">📅 সামনে কোনো অনুমোদিত ছুটি নেই।</div>`;
+        return;
+    }
+    box.innerHTML = `
+        <table class="dash-table">
+            <thead>
+                <tr>
+                    <th style="text-align:left;">কর্মী ও আইডি</th>
+                    <th>সেকশন</th>
+                    <th>ছুটির ধরন</th>
+                    <th>তারিখ</th>
+                    <th>দিন</th>
+                    <th style="text-align:left;">কারণ</th>
+                    <th>অ্যাকশন</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${list.map(w => `
+                    <tr>
+                        <td style="text-align:left;"><strong>${w.name_bn || w.name_en}</strong> <span style="font-size:11px; color:#64748b;">(ID: ${w.emp_id_en})</span></td>
+                        <td>${w.section_en || '-'}</td>
+                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td style="font-weight:700;">${w.date_range_bn}</td>
+                        <td><strong>${toBnNum(w.days)} দিন</strong></td>
+                        <td style="text-align:left;">${w.reason || '-'}</td>
+                        <td style="white-space:nowrap;">
+                            <button type="button" class="dash-link-btn" onclick="openEmpLeaveRegisterFromHub(${w.emp_db_id})">📋 রেজিস্টার</button>
+                            <button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="decideLeaveApplication(${w.id}, 'cancel')">↩️ বাতিল</button>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function renderLmHistoryTable() {
+    const box = document.getElementById('lmHistoryContainer');
+    if (!box || !_lmData) return;
+    const q = (document.getElementById('lmFilterSearch')?.value || '').trim().toLowerCase();
+    const stF = document.getElementById('lmFilterStatus')?.value || 'all';
+    const tyF = document.getElementById('lmFilterType')?.value || 'all';
+    const moF = document.getElementById('lmFilterMonth')?.value || '';
+
+    const filtered = (_lmData.applications || []).filter(w => {
+        if (stF !== 'all' && w.status !== stF) return false;
+        if (tyF !== 'all' && w.leave_type !== tyF) return false;
+        if (moF && !(String(w.from_date || '').startsWith(moF) || String(w.to_date || '').startsWith(moF))) return false;
+        if (q) {
+            const hay = `${w.emp_id_en} ${w.name_bn} ${w.name_en} ${w.section_en} ${w.reason}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    if (!filtered.length) {
+        box.innerHTML = `<div style="padding:24px; text-align:center; color:#64748b; font-size:13px;">কোনো ছুটির রেকর্ড পাওয়া যায়নি।</div>`;
+        return;
+    }
+
+    box.innerHTML = `
+        <table class="dash-table">
+            <thead>
+                <tr>
+                    <th style="text-align:left;">কর্মী ও আইডি</th>
+                    <th>ধরন</th>
+                    <th>তারিখ ও দিন</th>
+                    <th style="text-align:left;">কারণ</th>
+                    <th>স্ট্যাটাস</th>
+                    <th>অ্যাকশন</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${filtered.map(w => `
+                    <tr>
+                        <td style="text-align:left;">
+                            <strong>${w.name_bn || w.name_en}</strong>
+                            <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.section_en || ''}</div>
+                        </td>
+                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td><strong>${w.date_range_bn}</strong> (${toBnNum(w.days)} দিন)</td>
+                        <td style="text-align:left; max-width:210px;">${w.reason || '-'}${w.reject_reason ? `<div style="font-size:10.5px; color:#b91c1c;">মন্তব্য: ${w.reject_reason}</div>` : ''}</td>
+                        <td>${_lmStatusBadge(w.status)}</td>
+                        <td style="white-space:nowrap;">
+                            ${w.status === 'Pending' ? `<button type="button" class="dash-link-btn" style="background:#dcfce7; border-color:#86efac; color:#15803d;" onclick="decideLeaveApplication(${w.id}, 'approve')">✅ অনুমোদন</button>` : ''}
+                            ${w.status === 'Approved' ? `<button type="button" class="dash-link-btn" style="background:#fef3c7; border-color:#fcd34d; color:#92400e;" onclick="decideLeaveApplication(${w.id}, 'cancel')">↩️ বাতিল</button>` : ''}
+                            <button type="button" class="dash-link-btn" onclick="openEmpLeaveRegisterFromHub(${w.emp_db_id})">📋 রেজিস্টার</button>
+                            <button type="button" class="dash-link-btn" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})'>📝 ফর্ম ১৬</button>
+                            <button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="deleteLeaveApplication(${w.id})" title="স্থায়ীভাবে মুছুন">🗑️</button>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+async function onLmEmployeeChange() {
+    const empId = (document.getElementById('lmEmpSelect')?.value || '').trim();
+    const strip = document.getElementById('lmEmpBalanceStrip');
+    _lmSelectedEmpEnt = null;
+    if (!empId) {
+        if (strip) strip.style.display = 'none';
+        return;
+    }
+    const fromVal = document.getElementById('lmFromDate')?.value || '';
+    const yr = fromVal ? parseInt(fromVal.slice(0, 4), 10) : new Date().getFullYear();
+    try {
+        const res = await fetch(`/api/employee-leave-entitlement?emp_id=${encodeURIComponent(empId)}&year=${yr}`);
+        const data = await res.json();
+        if (data.success && data.entitlement) {
+            _lmSelectedEmpEnt = data.entitlement;
+            const selOpt = document.getElementById('lmEmpSelect')?.selectedOptions?.[0];
+            if (strip) strip.style.display = 'flex';
+            const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+            setT('lmBalEmpName', selOpt ? selOpt.textContent : empId);
+            setT('lmBalCL', toBnNum(data.entitlement.cl_balance));
+            setT('lmBalSL', toBnNum(data.entitlement.sl_balance));
+            setT('lmBalEL', toBnNum(data.entitlement.el_balance));
+            _checkLmBalanceWarning();
+        }
+    } catch (e) {}
+}
+
+function onLmDateChange() {
+    const f = document.getElementById('lmFromDate')?.value || '';
+    const tEl = document.getElementById('lmToDate');
+    const dEl = document.getElementById('lmDays');
+    if (f && tEl && (!tEl.value || tEl.value < f)) {
+        tEl.value = f;
+    }
+    if (f && tEl && tEl.value && dEl) {
+        const d1 = new Date(f + 'T00:00:00');
+        const d2 = new Date(tEl.value + 'T00:00:00');
+        const diff = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
+        if (diff > 0) dEl.value = diff;
+    }
+    _checkLmBalanceWarning();
+}
+
+function _checkLmBalanceWarning() {
+    const warnEl = document.getElementById('lmBalWarning');
+    if (!warnEl) return;
+    if (!_lmSelectedEmpEnt) { warnEl.innerText = ''; return; }
+    const lt = document.getElementById('lmTypeSelect')?.value || 'CL';
+    const reqDays = parseInt(document.getElementById('lmDays')?.value || '0', 10) || 0;
+    let rem = null;
+    if (lt === 'CL') rem = _lmSelectedEmpEnt.cl_balance;
+    else if (lt === 'SL') rem = _lmSelectedEmpEnt.sl_balance;
+    else if (lt === 'EL') rem = _lmSelectedEmpEnt.el_balance;
+    if (rem !== null && reqDays > rem) {
+        warnEl.innerText = `⚠️ সতর্কতা: ${lt} ব্যালেন্স আছে ${toBnNum(rem)} দিন, আবেদন ${toBnNum(reqDays)} দিন!`;
+    } else {
+        warnEl.innerText = '';
+    }
+}
+
+async function submitLeaveHubApplication(mode = 'Approved') {
+    const empId = (document.getElementById('lmEmpSelect')?.value || '').trim();
+    const leaveType = (document.getElementById('lmTypeSelect')?.value || 'CL').trim();
+    const fromDate = (document.getElementById('lmFromDate')?.value || '').trim();
+    const toDate = (document.getElementById('lmToDate')?.value || fromDate).trim();
+    const days = parseInt(document.getElementById('lmDays')?.value || '0', 10) || 0;
+    const reason = (document.getElementById('lmReason')?.value || '').trim();
+    const leaveAddress = (document.getElementById('lmAddress')?.value || '').trim();
+
+    if (!empId) {
+        alert('⚠️ অনুগ্রহ করে কর্মী নির্বাচন করুন।');
+        return;
+    }
+    if (!fromDate) {
+        alert('⚠️ অনুগ্রহ করে ছুটির শুরুর তারিখ দিন।');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/leave-management/applications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                emp_id: empId,
+                leave_type: leaveType,
+                from_date: fromDate,
+                to_date: toDate,
+                days: days,
+                reason: reason,
+                leave_address: leaveAddress,
+                status: mode,
+                source: 'leave_hub'
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            // If this employee is currently loaded in Personal File, sync Form 08 Register immediately
+            const curEmpId = (document.getElementById('emp_id_en')?.value || '').trim();
+            if (curEmpId && curEmpId === String(data.emp_id_en) && Array.isArray(data.leave_records)) {
+                currentLeaveRecords = data.leave_records;
+                renderLeaveModule();
+                updateAllDocumentsFromForm();
+            }
+            const rEl = document.getElementById('lmReason');
+            if (rEl) rEl.value = '';
+            alert(data.message);
+            await loadLeaveManagement(true);
+            await onLmEmployeeChange();
+            if (mode === 'Pending') switchLmSubTab('pending');
+            else switchLmSubTab('today');
+        } else {
+            alert(`⚠️ ${data.message || 'সংরক্ষণ করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function decideLeaveApplication(appId, action) {
+    let rejectReason = '';
+    if (action === 'reject') {
+        rejectReason = prompt('প্রত্যাখ্যানের কারণ লিখুন (ঐচ্ছিক):', '') || '';
+    } else if (action === 'cancel') {
+        if (!confirm('এই অনুমোদিত ছুটি বাতিল করবেন? বাতিল করলে কর্মীর ছুটি রেজিস্টার (ফর্ম ০৮) থেকে এটি মুছে গিয়ে ব্যালেন্স ফেরত আসবে।')) return;
+    }
+
+    try {
+        const res = await fetch(`/api/leave-management/applications/${appId}/decision`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: action, reject_reason: rejectReason })
+        });
+        const data = await res.json();
+        if (data.success) {
+            const curEmpId = (document.getElementById('emp_id_en')?.value || '').trim();
+            if (curEmpId && curEmpId === String(data.emp_id_en) && Array.isArray(data.leave_records)) {
+                currentLeaveRecords = data.leave_records;
+                renderLeaveModule();
+                updateAllDocumentsFromForm();
+            }
+            alert(data.message);
+            await loadLeaveManagement(true);
+        } else {
+            alert(`⚠️ ${data.message || 'আপডেট করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function deleteLeaveApplication(appId) {
+    if (!confirm('আপনি কি এই ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলতে চান? (অনুমোদিত থাকলে ফর্ম ০৮ রেজিস্টার থেকেও মুছে যাবে)')) return;
+    try {
+        const res = await fetch(`/api/leave-management/applications/${appId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+            alert(data.message);
+            await loadLeaveManagement(true);
+        } else {
+            alert(`⚠️ ${data.message || 'মুছা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function _loadFreshEmployeeById(empDbId) {
+    if (!empDbId) return;
+    try {
+        const res = await fetch(`/api/employees/${empDbId}`);
+        const data = await res.json();
+        const empObj = (data && data.employee) ? data.employee : (data && data.id ? data : null);
+        if (empObj) {
+            const idx = allEmployees.findIndex(e => e.id === empObj.id);
+            if (idx >= 0) allEmployees[idx] = empObj;
+            loadEmployee(empObj);
+            return;
+        }
+    } catch (e) {}
+    const cached = allEmployees.find(e => e.id === empDbId);
+    if (cached) loadEmployee(cached);
+}
+
+async function openEmpLeaveRegisterFromHub(empDbId) {
+    await _loadFreshEmployeeById(empDbId);
+    switchTab(7); // Form 08: Leave Register (Form-9)
+}
+
+async function openEmpForm16FromHub(empDbId, prefill) {
+    await _loadFreshEmployeeById(empDbId);
+    switchTab(17); // Form 16: Leave Application Form
+    if (prefill) {
+        setTimeout(() => {
+            const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
+            setV('laTypeSelect', prefill.type || '');
+            setV('laFromDateInput', prefill.from || '');
+            setV('laToDateInput', prefill.to || prefill.from || '');
+            setV('laDaysInput', prefill.days ? toBnNum(prefill.days) : '');
+            setV('laReasonInput', prefill.reason || '');
+            if (prefill.address) setV('laAddressInput', prefill.address);
+            if (typeof syncLeaveAppPreview === 'function') syncLeaveAppPreview();
+        }, 140);
+    }
+}
+
+async function openSelectedEmpForm16FromHub() {
+    const sel = document.getElementById('lmEmpSelect');
+    const opt = sel?.selectedOptions?.[0];
+    const dbId = opt ? parseInt(opt.getAttribute('data-dbid') || '0', 10) : 0;
+    if (!dbId) {
+        alert('⚠️ আগে একজন কর্মী নির্বাচন করুন।');
+        return;
+    }
+    await openEmpForm16FromHub(dbId, {
+        type: document.getElementById('lmTypeSelect')?.value || 'CL',
+        from: document.getElementById('lmFromDate')?.value || '',
+        to: document.getElementById('lmToDate')?.value || '',
+        days: document.getElementById('lmDays')?.value || '1',
+        reason: document.getElementById('lmReason')?.value || '',
+        address: document.getElementById('lmAddress')?.value || ''
+    });
+}
