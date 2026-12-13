@@ -3021,24 +3021,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             'day_punches': 0
         }
 
-    # No matching punch -> Head Office default / Leave / Absent
-    if is_ho:
-        ho_ongoing = is_today and now_dt.time() < datetime_time(17, 0)
-        return {
-            'shift': 'অফিস শিফট (০৮:০০ AM - ০৫:০০ PM)',
-            'shift_type': 'Day',
-            'shift_badge': '🏢 অফিস',
-            'in_time': '08:00 AM',
-            'out_time': '—' if ho_ongoing else '05:00 PM',
-            'duration': 'অফিস চলমান' if ho_ongoing else '৯ ঘণ্টা (অফিস সময়)',
-            'ot_hours': 0,
-            'punch_count': 0,
-            'status': 'Present',
-            'status_bn': 'অফিস স্টাফ (হাজিরা)',
-            'weekly_shift': 'Day',
-            'day_punches': 0
-        }
-
+    # No matching punch -> Leave takes priority over Head Office default / Absent
     if cur_date in leave_dates:
         l_type = leave_dates[cur_date]
         return {
@@ -3053,6 +3036,23 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             'status': 'Leave',
             'status_bn': f'ছুটি ({l_type})',
             'weekly_shift': weekly_shift,
+            'day_punches': 0
+        }
+
+    if is_ho:
+        ho_ongoing = is_today and now_dt.time() < datetime_time(17, 0)
+        return {
+            'shift': 'অফিস শিফট (০৮:০০ AM - ০৫:০০ PM)',
+            'shift_type': 'Day',
+            'shift_badge': '🏢 অফিস',
+            'in_time': '08:00 AM',
+            'out_time': '—' if ho_ongoing else '05:00 PM',
+            'duration': 'অফিস চলমান' if ho_ongoing else '৯ ঘণ্টা (অফিস সময়)',
+            'ot_hours': 0,
+            'punch_count': 0,
+            'status': 'Present',
+            'status_bn': 'অফিস স্টাফ (হাজিরা)',
+            'weekly_shift': 'Day',
             'day_punches': 0
         }
 
@@ -5812,7 +5812,7 @@ def api_leave_management_summary():
     emp_rows = conn.execute("""
         SELECT id, emp_id_en, emp_id_bn, name_bn, name_en, section_en, section_bn,
                designation_bn, designation_en, joining_date_en, joining_date_bn,
-               worker_photo, leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+               leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
         FROM employees
         ORDER BY CAST(emp_id_en AS INTEGER) ASC, id ASC
     """).fetchall()
@@ -5862,7 +5862,6 @@ def api_leave_management_summary():
             'name_en': (er['name_en'] if er else r['emp_name_en']) or '',
             'section_en': (er['section_en'] if er else r['section_en']) or '',
             'designation_bn': (er['designation_bn'] if er else r['designation_bn']) or '',
-            'worker_photo': (er['worker_photo'] if er else '') or '',
             'leave_type': str(r['leave_type'] or 'CL').upper(),
             'from_date': r['from_date'],
             'to_date': r['to_date'] or r['from_date'],
@@ -5957,7 +5956,6 @@ def api_leave_management_summary():
                     'name_en': er['name_en'] or '',
                     'section_en': er['section_en'] or '',
                     'designation_bn': er['designation_bn'] or er['designation_en'] or '',
-                    'worker_photo': er['worker_photo'] or '',
                     'leave_type': ltype_r,
                     'from_date': fd.strftime('%Y-%m-%d'),
                     'to_date': td.strftime('%Y-%m-%d'),

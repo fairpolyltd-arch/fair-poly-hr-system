@@ -5378,10 +5378,12 @@ function renderDashboard(data) {
         `);
     }
 
-    // Card 3: On Leave Today
+    // Card 3: On Leave Today (shows names right on the KPI card too!)
     setTxt('dashKpiOnLeave', `${toBnNum(leaveTodayCnt)} জন`);
     const pendText = leavePendingCnt > 0 ? ` • <strong style="color:#b45309;">⏳ পেন্ডিং: ${toBnNum(leavePendingCnt)}</strong>` : '';
-    setHtml('dashKpiOnLeaveMeta', `CL: ${toBnNum(lbt.CL || 0)} • SL: ${toBnNum(lbt.SL || 0)} • EL: ${toBnNum(lbt.EL || 0)}${pendText} →`);
+    const leaveNames = (lo.today_list || att.leave_list || []).slice(0, 2).map(w => w.name).join(', ');
+    const namesSuffix = leaveNames ? `<div style="margin-top:3px; color:#0e7490; font-weight:700; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">👤 ${leaveNames}${leaveTodayCnt > 2 ? ` +${toBnNum(leaveTodayCnt - 2)} জন` : ''}</div>` : '';
+    setHtml('dashKpiOnLeaveMeta', `CL: ${toBnNum(lbt.CL || 0)} • SL: ${toBnNum(lbt.SL || 0)} • EL: ${toBnNum(lbt.EL || 0)}${pendText} →${namesSuffix}`);
     updateLeaveNavBadges(leaveTodayCnt, leavePendingCnt);
 
     setTxt('dashKpiShifts', `☀️ ${att.day_shift_count || 0} / 🌙 ${att.night_shift_count || 0}`);
@@ -5882,7 +5884,36 @@ function _initLmDefaultDates() {
     if (tIn && !tIn.value) tIn.value = todayIso;
 }
 
-async function loadLeaveManagement(forceRefresh = false) {
+function _getEmpPhotoById(empDbId, empIdEn) {
+    if (!Array.isArray(allEmployees)) return '';
+    const found = allEmployees.find(e => (empDbId && e.id === empDbId) || (empIdEn && String(e.emp_id_en) === String(empIdEn)));
+    return (found && found.worker_photo) ? found.worker_photo : '';
+}
+
+function openEmpForm16ByAppId(appId, empDbId) {
+    let rec = null;
+    if (_lmData) {
+        const pools = [_lmData.on_leave_today || [], _lmData.pending_list || [], _lmData.upcoming_list || [], _lmData.applications || []];
+        for (const arr of pools) {
+            rec = arr.find(x => (appId && x.id === appId) || (!appId && empDbId && x.emp_db_id === empDbId));
+            if (rec) break;
+        }
+    }
+    if (rec) {
+        openEmpForm16FromHub(rec.emp_db_id || empDbId, {
+            type: rec.leave_type,
+            from: rec.from_date,
+            to: rec.to_date,
+            days: rec.days,
+            reason: rec.reason || '',
+            address: rec.leave_address || ''
+        });
+    } else if (empDbId) {
+        openEmpForm16FromHub(empDbId, null);
+    }
+}
+
+async function loadLeaveManagement(forceRefresh = false, _retryCount = 0) {
     _initLmDefaultDates();
     if ((!allEmployees || !allEmployees.length) && typeof fetchEmployees === 'function') {
         try { await fetchEmployees(); } catch (e) {}
@@ -5890,11 +5921,16 @@ async function loadLeaveManagement(forceRefresh = false) {
     _populateLmEmployeeDropdown();
 
     const refDate = document.getElementById('lmRefDateInput')?.value || '';
-    const qs = refDate ? `?date=${encodeURIComponent(refDate)}` : '';
+    const qs = `?date=${encodeURIComponent(refDate)}&_t=${Date.now()}`;
+    const todayBox = document.getElementById('lmTodayContainer');
+    if (todayBox && (!_lmData || forceRefresh)) {
+        todayBox.innerHTML = `<div style="padding:20px; color:#0e7490; text-align:center; font-weight:600;">⏳ আজকের ছুটির তালিকা লোড হচ্ছে...</div>`;
+    }
     try {
-        const res = await fetch(`/api/leave-management/summary${qs}`);
+        const res = await fetch(`/api/leave-management/summary${qs}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        if (!data.success) return;
+        if (!data || !data.success) throw new Error(data?.message || 'API error');
         _lmData = data;
 
         const c = data.counts || {};
@@ -5922,6 +5958,18 @@ async function loadLeaveManagement(forceRefresh = false) {
         renderLmHistoryTable();
     } catch (e) {
         console.error('Leave Management load error:', e);
+        if (_retryCount < 1) {
+            setTimeout(() => loadLeaveManagement(true, _retryCount + 1), 1000);
+            return;
+        }
+        if (todayBox) {
+            todayBox.innerHTML = `
+                <div style="padding:22px; text-align:center; color:#b91c1c; font-weight:600; font-size:13px;">
+                    ⚠️ সার্ভার থেকে ছুটির তালিকা লোড করা যায়নি (${e.message || 'কানেকশন সমস্যা'})।<br>
+                    <button type="button" class="dash-link-btn" style="margin-top:10px; background:#0891b2; color:white; border-color:#0891b2;" onclick="loadLeaveManagement(true)">🔄 পুনরায় চেষ্টা করুন</button>
+                </div>
+            `;
+        }
     }
 }
 
@@ -5983,11 +6031,13 @@ function renderLmTodayTable() {
                 </tr>
             </thead>
             <tbody>
-                ${list.map(w => `
+                ${list.map(w => {
+                    const photo = w.worker_photo || _getEmpPhotoById(w.emp_db_id, w.emp_id_en);
+                    return `
                     <tr>
                         <td style="text-align:left;">
                             <div style="display:flex; align-items:center; gap:8px;">
-                                ${w.worker_photo ? `<img src="${w.worker_photo}" style="width:30px; height:30px; border-radius:50%; object-fit:cover; border:1px solid #cbd5e1;">` : `<span style="width:30px; height:30px; border-radius:50%; background:#e2e8f0; display:inline-flex; align-items:center; justify-content:center; font-size:13px;">👤</span>`}
+                                ${photo ? `<img src="${photo}" style="width:30px; height:30px; border-radius:50%; object-fit:cover; border:1px solid #cbd5e1;">` : `<span style="width:30px; height:30px; border-radius:50%; background:#e2e8f0; display:inline-flex; align-items:center; justify-content:center; font-size:13px;">👤</span>`}
                                 <div>
                                     <strong style="color:#0f172a;">${w.name_bn || w.name_en}</strong>
                                     <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.designation_bn || ''}</div>
@@ -6002,11 +6052,12 @@ function renderLmTodayTable() {
                         <td style="text-align:left; max-width:200px;">${w.reason || '-'}</td>
                         <td style="white-space:nowrap;">
                             <button type="button" class="dash-link-btn" onclick="openEmpLeaveRegisterFromHub(${w.emp_db_id})" title="ফর্ম ০৮ ছুটি রেজিস্টার দেখুন">📋 রেজিস্টার</button>
-                            <button type="button" class="dash-link-btn" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})' title="ফর্ম ১৬ প্রিন্ট করুন">📝 ফর্ম ১৬</button>
+                            <button type="button" class="dash-link-btn" onclick="openEmpForm16ByAppId(${w.id || 0}, ${w.emp_db_id || 0})" title="ফর্ম ১৬ প্রিন্ট করুন">📝 ফর্ম ১৬</button>
                             ${w.id ? `<button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="decideLeaveApplication(${w.id}, 'cancel')" title="ছুটি বাতিল করে ব্যালেন্স ফেরত দিন">↩️ বাতিল</button>` : ''}
                         </td>
                     </tr>
-                `).join('')}
+                `;
+                }).join('')}
             </tbody>
         </table>
     `;
@@ -6055,7 +6106,7 @@ function renderLmPendingTable() {
                             <td style="white-space:nowrap;">
                                 <button type="button" class="btn btn-sm" onclick="decideLeaveApplication(${w.id}, 'approve')" style="background:#16a34a; color:white; border:none; padding:5px 10px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">✅ অনুমোদন (রেজিস্টারে যোগ)</button>
                                 <button type="button" class="btn btn-sm" onclick="decideLeaveApplication(${w.id}, 'reject')" style="background:#dc2626; color:white; border:none; padding:5px 9px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer; margin-left:4px;">❌ প্রত্যাখ্যান</button>
-                                <button type="button" class="dash-link-btn" style="margin-left:4px;" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})'>📝 ফর্ম ১৬</button>
+                                <button type="button" class="dash-link-btn" style="margin-left:4px;" onclick="openEmpForm16ByAppId(${w.id || 0}, ${w.emp_db_id || 0})">📝 ফর্ম ১৬</button>
                             </td>
                         </tr>
                     `;
@@ -6157,7 +6208,7 @@ function renderLmHistoryTable() {
                             ${w.status === 'Pending' ? `<button type="button" class="dash-link-btn" style="background:#dcfce7; border-color:#86efac; color:#15803d;" onclick="decideLeaveApplication(${w.id}, 'approve')">✅ অনুমোদন</button>` : ''}
                             ${w.status === 'Approved' ? `<button type="button" class="dash-link-btn" style="background:#fef3c7; border-color:#fcd34d; color:#92400e;" onclick="decideLeaveApplication(${w.id}, 'cancel')">↩️ বাতিল</button>` : ''}
                             <button type="button" class="dash-link-btn" onclick="openEmpLeaveRegisterFromHub(${w.emp_db_id})">📋 রেজিস্টার</button>
-                            <button type="button" class="dash-link-btn" onclick='openEmpForm16FromHub(${w.emp_db_id}, ${JSON.stringify({ type: w.leave_type, from: w.from_date, to: w.to_date, days: w.days, reason: w.reason, address: w.leave_address || '' })})'>📝 ফর্ম ১৬</button>
+                            <button type="button" class="dash-link-btn" onclick="openEmpForm16ByAppId(${w.id || 0}, ${w.emp_db_id || 0})">📝 ফর্ম ১৬</button>
                             <button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="deleteLeaveApplication(${w.id})" title="স্থায়ীভাবে মুছুন">🗑️</button>
                         </td>
                     </tr>

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261213a">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261213b">
 </head>
 <body>
 
@@ -539,82 +539,12 @@
                         </div>
                     </div>
 
-                    <!-- Quick Leave Entry Card (Dual Workflow: Direct Approve OR Submit as Pending) -->
-                    <div class="dash-panel" id="lmQuickEntryCard" style="border:1.5px solid #bae6fd; background:#f8fafc;">
-                        <div class="dash-panel-header" style="margin-bottom:10px;">
-                            <div>
-                                <h3 class="dash-panel-title" style="color:#0e7490;">➕ দ্রুত ছুটি আবেদন ও অনুমোদন এন্ট্রি</h3>
-                                <div class="dash-panel-sub">সরাসরি অনুমোদন করলে সাথে সাথে ফর্ম ০৮ (ছুটি রেজিস্টার) ও ড্যাশবোর্ড আপডেট হবে; পেন্ডিং রাখলে পরে অনুমোদন করা যাবে।</div>
-                            </div>
-                        </div>
-
-                        <div class="lm-form-grid">
-                            <div style="grid-column: span 2;">
-                                <label class="lm-lbl">কর্মী নির্বাচন করুন (আইডি ও নাম):</label>
-                                <select id="lmEmpSelect" class="lm-input" onchange="onLmEmployeeChange()">
-                                    <option value="">-- কর্মী নির্বাচন করুন --</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="lm-lbl">ছুটির ধরন:</label>
-                                <select id="lmTypeSelect" class="lm-input" onchange="onLmDateChange()">
-                                    <option value="CL">নৈমিত্তিক ছুটি (CL)</option>
-                                    <option value="SL">অসুস্থতাজনিত ছুটি (SL)</option>
-                                    <option value="EL">অর্জিত / বার্ষিক ছুটি (EL)</option>
-                                    <option value="ML">মাতৃত্বকালীন ছুটি (ML)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="lm-lbl">ছুটি শুরু (From):</label>
-                                <input type="date" id="lmFromDate" class="lm-input" onchange="onLmDateChange()">
-                            </div>
-                            <div>
-                                <label class="lm-lbl">ছুটি শেষ (To):</label>
-                                <input type="date" id="lmToDate" class="lm-input" onchange="onLmDateChange()">
-                            </div>
-                            <div>
-                                <label class="lm-lbl">মোট দিন:</label>
-                                <input type="number" id="lmDays" class="lm-input" min="1" value="1" style="text-align:center; font-weight:700;">
-                            </div>
-                            <div style="grid-column: span 2;">
-                                <label class="lm-lbl">ছুটির কারণ:</label>
-                                <input type="text" id="lmReason" class="lm-input" placeholder="যেমনঃ পারিবারিক প্রয়োজন / জ্বর ও অসুস্থতা">
-                            </div>
-                            <div style="grid-column: span 2;">
-                                <label class="lm-lbl">ছুটিকালীন ঠিকানা (ঐচ্ছিক):</label>
-                                <input type="text" id="lmAddress" class="lm-input" placeholder="গ্রাম, থানা, জেলা...">
-                            </div>
-                        </div>
-
-                        <!-- Live BLA 2006 Balance Strip for Selected Employee -->
-                        <div id="lmEmpBalanceStrip" style="display:none; margin-top:10px; padding:8px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12px; color:#1e3a8a; display:none; flex-wrap:wrap; gap:12px; align-items:center;">
-                            <span>📊 <strong id="lmBalEmpName"></strong> — চলতি বছরের অবশিষ্ট ছুটি (শ্রম আইন ২০০৬):</span>
-                            <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">CL বাকি: <strong id="lmBalCL">-</strong> দিন</span>
-                            <span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">SL বাকি: <strong id="lmBalSL">-</strong> দিন</span>
-                            <span class="dash-mini-chip" style="background:#e0f2fe; color:#0369a1;">EL বাকি: <strong id="lmBalEL">-</strong> দিন</span>
-                            <span id="lmBalWarning" style="color:#b91c1c; font-weight:700;"></span>
-                        </div>
-
-                        <!-- Dual Action Buttons -->
-                        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center;">
-                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Approved')" style="background:#16a34a; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
-                                ✅ সরাসরি অনুমোদন ও রেজিস্টারে যোগ করুন
-                            </button>
-                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Pending')" style="background:#d97706; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
-                                ⏳ পেন্ডিং হিসেবে জমা দিন (পরে অনুমোদন)
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary" onclick="openSelectedEmpForm16FromHub()" style="padding:9px 14px; border-radius:7px; font-size:12.5px; font-weight:700;">
-                                📝 ফর্ম ১৬-তে প্রিন্ট করুন
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Sub-tabs Bar -->
+                    <!-- Sub-tabs Bar (Placed right below KPIs so Today On Leave is IMMEDIATELY visible!) -->
                     <div class="lm-subtabs">
-                        <button type="button" class="lm-subtab active" id="lmTabBtnToday" onclick="switchLmSubTab('today')">🏖️ আজ ছুটিতে (<span id="lmCntToday">0</span>)</button>
-                        <button type="button" class="lm-subtab" id="lmTabBtnPending" onclick="switchLmSubTab('pending')">⏳ পেন্ডিং আবেদন (<span id="lmCntPending">0</span>)</button>
-                        <button type="button" class="lm-subtab" id="lmTabBtnUpcoming" onclick="switchLmSubTab('upcoming')">📅 আসন্ন ছুটি (<span id="lmCntUpcoming">0</span>)</button>
-                        <button type="button" class="lm-subtab" id="lmTabBtnHistory" onclick="switchLmSubTab('history')">📜 সকল ছুটির ইতিহাস (<span id="lmCntHistory">0</span>)</button>
+                        <button type="button" class="lm-subtab active" id="lmTabBtnToday" onclick="switchLmSubTab('today')">🏖️ আজ ছুটিতে (<span id="lmCntToday">০</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnPending" onclick="switchLmSubTab('pending')">⏳ পেন্ডিং আবেদন (<span id="lmCntPending">০</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnUpcoming" onclick="switchLmSubTab('upcoming')">📅 আসন্ন ছুটি (<span id="lmCntUpcoming">০</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnHistory" onclick="switchLmSubTab('history')">📜 সকল ছুটির ইতিহাস (<span id="lmCntHistory">০</span>)</button>
                     </div>
 
                     <!-- Sub-view 1: On Leave Today -->
@@ -681,6 +611,76 @@
                         </div>
                         <div id="lmHistoryContainer" style="overflow-x:auto;">
                             <div style="padding:20px; color:#64748b; text-align:center;">কোনো রেকর্ড নেই।</div>
+                        </div>
+                    </div>
+
+                    <!-- Quick Leave Entry Card (Dual Workflow: Direct Approve OR Submit as Pending) -->
+                    <div class="dash-panel" id="lmQuickEntryCard" style="border:1.5px solid #bae6fd; background:#f8fafc;">
+                        <div class="dash-panel-header" style="margin-bottom:10px;">
+                            <div>
+                                <h3 class="dash-panel-title" style="color:#0e7490;">➕ দ্রুত ছুটি আবেদন ও অনুমোদন এন্ট্রি</h3>
+                                <div class="dash-panel-sub">সরাসরি অনুমোদন করলে সাথে সাথে ফর্ম ০৮ (ছুটি রেজিস্টার) ও ড্যাশবোর্ড আপডেট হবে; পেন্ডিং রাখলে পরে অনুমোদন করা যাবে।</div>
+                            </div>
+                        </div>
+
+                        <div class="lm-form-grid">
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">কর্মী নির্বাচন করুন (আইডি ও নাম):</label>
+                                <select id="lmEmpSelect" class="lm-input" onchange="onLmEmployeeChange()">
+                                    <option value="">-- কর্মী নির্বাচন করুন --</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটির ধরন:</label>
+                                <select id="lmTypeSelect" class="lm-input" onchange="onLmDateChange()">
+                                    <option value="CL">নৈমিত্তিক ছুটি (CL)</option>
+                                    <option value="SL">অসুস্থতাজনিত ছুটি (SL)</option>
+                                    <option value="EL">অর্জিত / বার্ষিক ছুটি (EL)</option>
+                                    <option value="ML">মাতৃত্বকালীন ছুটি (ML)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটি শুরু (From):</label>
+                                <input type="date" id="lmFromDate" class="lm-input" onchange="onLmDateChange()">
+                            </div>
+                            <div>
+                                <label class="lm-lbl">ছুটি শেষ (To):</label>
+                                <input type="date" id="lmToDate" class="lm-input" onchange="onLmDateChange()">
+                            </div>
+                            <div>
+                                <label class="lm-lbl">মোট দিন:</label>
+                                <input type="number" id="lmDays" class="lm-input" min="1" value="1" style="text-align:center; font-weight:700;">
+                            </div>
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">ছুটির কারণ:</label>
+                                <input type="text" id="lmReason" class="lm-input" placeholder="যেমনঃ পারিবারিক প্রয়োজন / জ্বর ও অসুস্থতা">
+                            </div>
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">ছুটিকালীন ঠিকানা (ঐচ্ছিক):</label>
+                                <input type="text" id="lmAddress" class="lm-input" placeholder="গ্রাম, থানা, জেলা...">
+                            </div>
+                        </div>
+
+                        <!-- Live BLA 2006 Balance Strip for Selected Employee -->
+                        <div id="lmEmpBalanceStrip" style="display:none; margin-top:10px; padding:8px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12px; color:#1e3a8a; flex-wrap:wrap; gap:12px; align-items:center;">
+                            <span>📊 <strong id="lmBalEmpName"></strong> — চলতি বছরের অবশিষ্ট ছুটি (শ্রম আইন ২০০৬):</span>
+                            <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">CL বাকি: <strong id="lmBalCL">-</strong> দিন</span>
+                            <span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">SL বাকি: <strong id="lmBalSL">-</strong> দিন</span>
+                            <span class="dash-mini-chip" style="background:#e0f2fe; color:#0369a1;">EL বাকি: <strong id="lmBalEL">-</strong> দিন</span>
+                            <span id="lmBalWarning" style="color:#b91c1c; font-weight:700;"></span>
+                        </div>
+
+                        <!-- Dual Action Buttons -->
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center;">
+                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Approved')" style="background:#16a34a; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
+                                ✅ সরাসরি অনুমোদন ও রেজিস্টারে যোগ করুন
+                            </button>
+                            <button type="button" class="btn btn-sm" onclick="submitLeaveHubApplication('Pending')" style="background:#d97706; color:white; border:none; padding:9px 16px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
+                                ⏳ পেন্ডিং হিসেবে জমা দিন (পরে অনুমোদন)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-secondary" onclick="openSelectedEmpForm16FromHub()" style="padding:9px 14px; border-radius:7px; font-size:12.5px; font-weight:700;">
+                                📝 ফর্ম ১৬-তে প্রিন্ট করুন
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -4020,7 +4020,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261213a"></script>
+    <script src="/static/js/app.js?v=20261213b"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
