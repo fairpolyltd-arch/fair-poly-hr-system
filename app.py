@@ -317,6 +317,20 @@ def init_db():
     )
     ''')
 
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS factory_holidays (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        holiday_date TEXT NOT NULL UNIQUE,
+        title_bn TEXT NOT NULL,
+        title_en TEXT DEFAULT '',
+        category TEXT DEFAULT 'govt',
+        notes TEXT DEFAULT '',
+        is_active INTEGER DEFAULT 1,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_factory_holidays_date ON factory_holidays(holiday_date)')
+
     # Migration for ZKTeco device IP/Port in factory_settings
     cursor.execute("PRAGMA table_info(factory_settings)")
     fs_cols = [row[1] for row in cursor.fetchall()]
@@ -2862,6 +2876,34 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 'day_punches': 0
             }
 
+    # Declared Government / Factory Holiday (checked immediately from factory_holidays table)
+    hmap = _get_active_holidays_map()
+    if cur_date in hmap:
+        hol_info = hmap[cur_date]
+        # Ignore previous night-shift's early-morning OUT punch (<= 10:30 AM); only count daytime/evening work punches
+        hol_work_pts = [p for p in t_pts if p.time() > datetime_time(10, 30)]
+        if not hol_work_pts:
+            cat = hol_info.get('category', 'govt')
+            h_title = hol_info.get('title_bn') or hol_info.get('title_en') or 'সরকারি/ফ্যাক্টরি ছুটি'
+            badge_txt = '🏛️ সরকারি ছুটি' if cat == 'govt' else '🏭 ফ্যাক্টরি ছুটি'
+            return {
+                'shift': h_title,
+                'shift_type': 'Holiday',
+                'shift_badge': badge_txt,
+                'in_time': '-',
+                'out_time': '-',
+                'duration': '-',
+                'ot_hours': 0,
+                'punch_count': 0,
+                'status': 'Holiday',
+                'status_bn': f'হলিডে ({h_title})',
+                'is_holiday': True,
+                'holiday_title': h_title,
+                'holiday_category': cat,
+                'weekly_shift': weekly_shift,
+                'day_punches': 0
+            }
+
     if weekly_shift == 'Night':
         # 🌙 NIGHT SHIFT (08:00 PM - 05:00 AM, grace until 08:15 PM)
         # Evening punch on cur_date (18:00 - 23:59) is IN; morning punch on cur_date belongs to previous night's OUT!
@@ -3262,6 +3304,7 @@ def get_daily_attendance():
     except Exception as e:
         print("Error reading manual_attendance:", e)
 
+    holiday_cnt = 0
     for row in db_emps:
         card = str(row[0]).strip()
         name = row[1] or row[2] or f"Employee {card}"
@@ -3293,6 +3336,8 @@ def get_daily_attendance():
                 late_cnt += 1
         elif res['status'] == 'NightPending':
             night_shift_cnt += 1
+        elif res['status'] == 'Holiday':
+            holiday_cnt += 1
         elif res['status'] == 'Leave':
             leave_cnt += 1
         elif res['status'] == 'Absent':
@@ -3321,10 +3366,14 @@ def get_daily_attendance():
             'manual_note': res.get('manual_note', '')
         })
 
+    day_hol_info = _get_active_holidays_map().get(t_date)
     return jsonify({
         'success': True,
         'date': date_str,
         'today_date': today_str,
+        'is_holiday': bool(day_hol_info),
+        'holiday_title': (day_hol_info.get('title_bn') if day_hol_info else ''),
+        'holiday_category': (day_hol_info.get('category') if day_hol_info else ''),
         'device_online': device_online,
         'device_ip': device_ip,
         'device_port': device_port,
@@ -3345,6 +3394,7 @@ def get_daily_attendance():
             'night_shift_count': night_shift_cnt,
             'late_count': late_cnt,
             'leave_count': leave_cnt,
+            'holiday_count': holiday_cnt,
             'absent_count': absent_cnt,
             'total_ot_hours': total_ot_hours,
             'total_punches': total_punches_day
@@ -3521,7 +3571,7 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
                 night_shift_cnt += 1
             if st == 'Late':
                 late_cnt += 1
-        elif st == 'Weekend':
+        elif st in ('Weekend', 'Holiday'):
             hol_cnt += 1
         elif st == 'Leave':
             leave_cnt += 1
@@ -3535,6 +3585,8 @@ def calc_single_worker_month(card_no, year, month, punches, is_ho=False, leave_d
             'date': cur_date.strftime('%Y-%m-%d'),
             'weekday': w_day_name,
             'is_friday': is_friday,
+            'is_holiday': bool(res.get('is_holiday', False)),
+            'holiday_title': res.get('holiday_title', ''),
             'shift': res['shift'],
             'shift_type': res['shift_type'],
             'shift_badge': res['shift_badge'],
@@ -3927,13 +3979,17 @@ def _build_monthly_ot_subtotal_single(year, month):
     db_emps = cur.fetchall()
     conn.close()
 
+    hmap_ot = _get_active_holidays_map()
     day_headers = []
     for d in range(1, num_days + 1):
         dt = datetime(year, month, d).date()
+        hinfo = hmap_ot.get(dt)
         day_headers.append({
             'day': d,
             'date': dt.strftime('%Y-%m-%d'),
-            'is_friday': (dt.weekday() == 4)
+            'is_friday': (dt.weekday() == 4),
+            'is_holiday': bool(hinfo),
+            'holiday_title': (hinfo.get('title_bn') if hinfo else '')
         })
 
     day_totals = [0.0] * num_days
@@ -4606,15 +4662,33 @@ def _build_dashboard_summary():
     sec_map = {}
 
     # 7-day trend dates (last 7 days ending today)
+    hmap_dash = _get_active_holidays_map()
+    today_hol_info = hmap_dash.get(today_d)
+    upcoming_hols_dash = []
+    for hd, hval in sorted(hmap_dash.items()):
+        if hd >= today_d:
+            upcoming_hols_dash.append({
+                'date': hd.strftime('%Y-%m-%d'),
+                'date_bn': _iso_to_bn_date(hd.strftime('%Y-%m-%d')),
+                'title_bn': hval.get('title_bn', ''),
+                'category': hval.get('category', 'govt'),
+                'days_left': (hd - today_d).days
+            })
+            if len(upcoming_hols_dash) >= 5:
+                break
+
     trend_dates = [today_d - timedelta(days=i) for i in range(6, -1, -1)]
     trend_map = {}
     for td in trend_dates:
         td_s = td.strftime('%Y-%m-%d')
+        th = hmap_dash.get(td)
         trend_map[td_s] = {
             'date': td_s,
             'label_short': td.strftime('%d %b'),
             'weekday_bn': weekday_bn[td.weekday()],
             'is_friday': (td.weekday() == 4),
+            'is_holiday': bool(th),
+            'holiday_title': (th.get('title_bn') if th else ''),
             'present': 0,
             'late': 0,
             'absent': 0,
@@ -4968,6 +5042,9 @@ def _build_dashboard_summary():
         'today_attendance': {
             'date': today_str,
             'is_friday': (today_d.weekday() == 4),
+            'is_holiday': bool(today_hol_info),
+            'holiday_title': (today_hol_info.get('title_bn') if today_hol_info else ''),
+            'holiday_category': (today_hol_info.get('category') if today_hol_info else ''),
             'present_count': today_present,
             'late_count': today_late,
             'absent_count': today_absent,
@@ -4983,6 +5060,13 @@ def _build_dashboard_summary():
             'total_punches': today_punches,
             'late_list': today_late_list[:15],
             'absent_list': today_absent_list[:20]
+        },
+        'holiday_overview': {
+            'is_today_holiday': bool(today_hol_info),
+            'today_holiday_title': (today_hol_info.get('title_bn') if today_hol_info else ''),
+            'today_holiday_category': (today_hol_info.get('category') if today_hol_info else ''),
+            'upcoming_holidays': upcoming_hols_dash,
+            'total_year_holidays': sum(1 for d_k in hmap_dash.keys() if d_k.year == cur_y)
         },
         'leave_overview': {
             'on_leave_today': today_leave,
@@ -6112,6 +6196,340 @@ def api_leave_management_delete(app_id):
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': '🗑️ ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলা হয়েছে এবং রেজিস্টার আপডেট হয়েছে।'})
+
+
+# =====================================================================
+# FACTORY & GOVERNMENT HOLIDAY CALENDAR ENGINE (BD Garments + Manual Holidays)
+# Automatically applies immediately to Daily Attendance, Monthly Sheet, OT, Payroll & Dashboard!
+# =====================================================================
+
+_HOLIDAYS_CACHE = {'loaded': False, 'map': {}}
+_HOLIDAYS_LOCK = threading.Lock()
+
+# Standard Bangladesh Garments / RMG Public & Festival Holidays (editable/deletable by HR)
+def _get_bd_garments_holiday_presets(year):
+    y = int(year)
+    # Fixed national / garment holidays for any year
+    presets = [
+        (f'{y}-02-21', 'শহীদ দিবস ও আন্তর্জাতিক মাতৃভাষা দিবস (২১শে ফেব্রুয়ারি)', 'Shaheed Day & International Mother Language Day', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        (f'{y}-03-26', 'মহান স্বাধীনতা ও জাতীয় দিবস (২৬শে মার্চ)', 'Independence & National Day', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        (f'{y}-04-14', 'পহেলা বৈশাখ / বাংলা নববর্ষ (১৪ই এপ্রিল)', 'Pahela Baishakh (Bengali New Year)', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        (f'{y}-05-01', 'মহান মে দিবস (১লা মে)', 'May Day / International Workers Day', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        (f'{y}-12-16', 'মহান বিজয় দিবস (১৬ই ডিসেম্বর)', 'Victory Day', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        (f'{y}-12-25', 'বড়দিন (Christmas Day)', 'Christmas Day', 'govt', 'সরকারি ছুটি'),
+    ]
+    # Lunar / religious festival dates (Bangladesh Govt Calendar — HR can adjust if moon sighting shifts by 1 day)
+    lunar_by_year = {
+        2026: [
+            ('2026-03-17', 'শব-ই-কদর (লাইলাতুল কদর)', 'Shab-e-Qadr', 'govt', 'চাঁদ দেখার ওপর নির্ভরশীল'),
+            ('2026-03-20', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ১ম দিন)', 'Eid-ul-Fitr Day 1', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-03-21', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ২য় দিন)', 'Eid-ul-Fitr Day 2', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-03-22', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ৩য় দিন)', 'Eid-ul-Fitr Day 3', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-05-26', 'ঈদ-উল-আযহা (সরকারি ছুটি - ১ম দিন)', 'Eid-ul-Adha Day 1', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-05-27', 'ঈদ-উল-আযহা (সরকারি ছুটি - ২য় দিন)', 'Eid-ul-Adha Day 2', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-05-28', 'ঈদ-উল-আযহা (সরকারি ছুটি - ৩য় দিন)', 'Eid-ul-Adha Day 3', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2026-06-26', 'পবিত্র আশুরা (মহররম)', 'Ashura', 'govt', 'সরকারি ছুটি'),
+            ('2026-08-26', 'ঈদ-ই-মিলাদুন্নবী (সা.)', 'Eid-e-Miladunnabi', 'govt', 'সরকারি ছুটি'),
+            ('2026-10-20', 'দুর্গাপূজা (বিজয়া দশমী)', 'Durga Puja (Bijoya Dashami)', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        ],
+        2027: [
+            ('2027-03-07', 'শব-ই-কদর (লাইলাতুল কদর)', 'Shab-e-Qadr', 'govt', 'চাঁদ দেখার ওপর নির্ভরশীল'),
+            ('2027-03-09', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ১ম দিন)', 'Eid-ul-Fitr Day 1', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-03-10', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ২য় দিন)', 'Eid-ul-Fitr Day 2', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-03-11', 'ঈদ-উল-ফিতর (সরকারি ছুটি - ৩য় দিন)', 'Eid-ul-Fitr Day 3', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-05-16', 'ঈদ-উল-আযহা (সরকারি ছুটি - ১ম দিন)', 'Eid-ul-Adha Day 1', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-05-17', 'ঈদ-উল-আযহা (সরকারি ছুটি - ২য় দিন)', 'Eid-ul-Adha Day 2', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-05-18', 'ঈদ-উল-আযহা (সরকারি ছুটি - ৩য় দিন)', 'Eid-ul-Adha Day 3', 'govt', 'সরকারি ও গার্মেন্টস ঈদ ছুটি'),
+            ('2027-06-15', 'পবিত্র আশুরা (মহররম)', 'Ashura', 'govt', 'সরকারি ছুটি'),
+            ('2027-08-15', 'ঈদ-ই-মিলাদুন্নবী (সা.)', 'Eid-e-Miladunnabi', 'govt', 'সরকারি ছুটি'),
+            ('2027-10-10', 'দুর্গাপূজা (বিজয়া দশমী)', 'Durga Puja (Bijoya Dashami)', 'govt', 'সরকারি ও গার্মেন্টস ছুটি'),
+        ]
+    }
+    presets.extend(lunar_by_year.get(y, []))
+    presets.sort(key=lambda x: x[0])
+    return presets
+
+
+def _ensure_factory_holidays_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS factory_holidays (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            holiday_date TEXT NOT NULL UNIQUE,
+            title_bn TEXT NOT NULL,
+            title_en TEXT DEFAULT '',
+            category TEXT DEFAULT 'govt',
+            notes TEXT DEFAULT '',
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_factory_holidays_date ON factory_holidays(holiday_date)")
+
+
+def _seed_bd_garments_holidays(conn, year=2026, only_if_empty=False):
+    _ensure_factory_holidays_table(conn)
+    if only_if_empty:
+        cnt = conn.execute("SELECT COUNT(*) FROM factory_holidays").fetchone()[0]
+        if cnt > 0:
+            return 0
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+    added = 0
+    for h_date, t_bn, t_en, cat, note in _get_bd_garments_holiday_presets(year):
+        cur = conn.execute("""
+            INSERT OR IGNORE INTO factory_holidays (holiday_date, title_bn, title_en, category, notes, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+        """, (h_date, t_bn, t_en, cat, note, now_str))
+        if cur.rowcount > 0:
+            added += 1
+    conn.commit()
+    return added
+
+
+def _invalidate_holidays_cache():
+    with _HOLIDAYS_LOCK:
+        _HOLIDAYS_CACHE['loaded'] = False
+        _HOLIDAYS_CACHE['map'] = {}
+
+
+def _get_active_holidays_map(conn=None):
+    with _HOLIDAYS_LOCK:
+        if _HOLIDAYS_CACHE['loaded']:
+            return _HOLIDAYS_CACHE['map']
+    close_after = False
+    if conn is None:
+        conn = get_db()
+        close_after = True
+    try:
+        _ensure_factory_holidays_table(conn)
+        _seed_bd_garments_holidays(conn, year=bd_now().year, only_if_empty=True)
+        rows = conn.execute("""
+            SELECT id, holiday_date, title_bn, title_en, category, notes
+            FROM factory_holidays
+            WHERE is_active = 1
+        """).fetchall()
+        mp = {}
+        for r in rows:
+            dt = _parse_any_date(r['holiday_date'])
+            if dt:
+                mp[dt] = {
+                    'id': r['id'],
+                    'holiday_date': r['holiday_date'],
+                    'title_bn': r['title_bn'] or '',
+                    'title_en': r['title_en'] or '',
+                    'category': r['category'] or 'govt',
+                    'notes': r['notes'] or ''
+                }
+        with _HOLIDAYS_LOCK:
+            _HOLIDAYS_CACHE['map'] = mp
+            _HOLIDAYS_CACHE['loaded'] = True
+        return mp
+    finally:
+        if close_after:
+            conn.close()
+
+
+@app.route('/api/holidays', methods=['GET'])
+def api_get_holidays():
+    year_param = str(request.args.get('year') or '').strip()
+    cat_param = str(request.args.get('category') or 'all').strip().lower()
+    today_d = bd_now().date()
+    weekday_bn = ['সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার', 'রবিবার']
+
+    conn = get_db()
+    _ensure_factory_holidays_table(conn)
+    _seed_bd_garments_holidays(conn, year=today_d.year, only_if_empty=True)
+
+    rows = conn.execute("""
+        SELECT id, holiday_date, title_bn, title_en, category, notes, is_active, created_at
+        FROM factory_holidays
+        ORDER BY holiday_date ASC
+    """).fetchall()
+    conn.close()
+
+    items = []
+    govt_cnt = 0
+    factory_cnt = 0
+    active_cnt = 0
+    upcoming_cnt = 0
+    years_set = set([today_d.year, today_d.year + 1])
+
+    for r in rows:
+        dt = _parse_any_date(r['holiday_date'])
+        if dt:
+            years_set.add(dt.year)
+        if year_param and year_param != 'all':
+            if not str(r['holiday_date']).startswith(year_param):
+                continue
+        cat = (r['category'] or 'govt').lower()
+        is_act = int(r['is_active'] if r['is_active'] is not None else 1)
+        if is_act:
+            active_cnt += 1
+            if cat == 'factory':
+                factory_cnt += 1
+            else:
+                govt_cnt += 1
+            if dt and dt >= today_d:
+                upcoming_cnt += 1
+        if cat_param != 'all' and cat != cat_param:
+            continue
+        items.append({
+            'id': r['id'],
+            'holiday_date': r['holiday_date'],
+            'date_bn': _iso_to_bn_date(r['holiday_date']),
+            'weekday_bn': weekday_bn[dt.weekday()] if dt else '',
+            'is_friday': (dt.weekday() == 4) if dt else False,
+            'is_today': (dt == today_d) if dt else False,
+            'is_past': (dt < today_d) if dt else False,
+            'title_bn': r['title_bn'] or '',
+            'title_en': r['title_en'] or '',
+            'category': cat,
+            'notes': r['notes'] or '',
+            'is_active': bool(is_act),
+            'created_at': r['created_at'] or ''
+        })
+
+    return jsonify({
+        'success': True,
+        'today_date': today_d.strftime('%Y-%m-%d'),
+        'years': sorted(years_set),
+        'counts': {
+            'total': len(items),
+            'active': active_cnt,
+            'govt': govt_cnt,
+            'factory': factory_cnt,
+            'upcoming': upcoming_cnt
+        },
+        'holidays': items
+    })
+
+
+@app.route('/api/holidays', methods=['POST'])
+def api_add_holiday():
+    data = request.get_json(silent=True) or {}
+    from_raw = str(data.get('from_date') or data.get('holiday_date') or '').strip()
+    to_raw = str(data.get('to_date') or from_raw).strip()
+    title_bn = str(data.get('title_bn') or '').strip()
+    title_en = str(data.get('title_en') or '').strip()
+    category = str(data.get('category') or 'factory').strip().lower()
+    if category not in ('govt', 'factory'):
+        category = 'factory'
+    notes = str(data.get('notes') or '').strip()
+
+    d1 = _parse_any_date(from_raw)
+    d2 = _parse_any_date(to_raw) or d1
+    if not d1:
+        return jsonify({'success': False, 'message': 'সঠিক ছুটির তারিখ নির্বাচন করুন।'}), 400
+    if d2 < d1:
+        d2 = d1
+    if not title_bn:
+        return jsonify({'success': False, 'message': 'ছুটির নাম লিখুন (যেমনঃ মহান বিজয় দিবস বা ফ্যাক্টরি বিশেষ ছুটি)।'}), 400
+
+    span_days = (d2 - d1).days + 1
+    if span_days > 31:
+        return jsonify({'success': False, 'message': 'একবারে সর্বোচ্চ ৩১ দিনের রেঞ্জ যোগ করা যাবে।'}), 400
+
+    conn = get_db()
+    _ensure_factory_holidays_table(conn)
+    now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+    saved_dates = []
+    cur_d = d1
+    day_idx = 1
+    while cur_d <= d2:
+        iso_d = cur_d.strftime('%Y-%m-%d')
+        t_lbl = f"{title_bn} ({_to_bn_digits(day_idx)}য় দিন)" if span_days > 1 else title_bn
+        conn.execute("""
+            INSERT INTO factory_holidays (holiday_date, title_bn, title_en, category, notes, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT(holiday_date) DO UPDATE SET
+                title_bn = excluded.title_bn,
+                title_en = excluded.title_en,
+                category = excluded.category,
+                notes = excluded.notes,
+                is_active = 1
+        """, (iso_d, t_lbl, title_en, category, notes, now_str))
+        saved_dates.append(iso_d)
+        cur_d += timedelta(days=1)
+        day_idx += 1
+
+    conn.commit()
+    conn.close()
+    _invalidate_holidays_cache()
+
+    cat_bn = 'সরকারি/গার্মেন্টস ছুটি' if category == 'govt' else 'ফ্যাক্টরি/বিশেষ ছুটি'
+    date_disp = _format_leave_date_range_bn(saved_dates[0], saved_dates[-1])
+    return jsonify({
+        'success': True,
+        'saved_count': len(saved_dates),
+        'dates': saved_dates,
+        'message': f'✅ {date_disp} ({_to_bn_digits(len(saved_dates))} দিন) — "{title_bn}" [{cat_bn}] সার্ভারে হলিডে হিসেবে চালু হয়েছে! এখন থেকে দৈনিক/মাসিক হাজিরা ও ড্যাশবোর্ডে এটি হলিডে হিসেবে গণ্য হবে।'
+    })
+
+
+@app.route('/api/holidays/<int:hid>', methods=['PUT'])
+def api_update_holiday(hid):
+    data = request.get_json(silent=True) or {}
+    conn = get_db()
+    _ensure_factory_holidays_table(conn)
+    row = conn.execute("SELECT * FROM factory_holidays WHERE id = ?", (hid,)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({'success': False, 'message': 'হলিডে রেকর্ড পাওয়া যায়নি।'}), 404
+
+    title_bn = str(data.get('title_bn') if 'title_bn' in data else row['title_bn']).strip() or row['title_bn']
+    title_en = str(data.get('title_en') if 'title_en' in data else (row['title_en'] or '')).strip()
+    category = str(data.get('category') if 'category' in data else (row['category'] or 'govt')).strip().lower()
+    if category not in ('govt', 'factory'):
+        category = 'govt'
+    notes = str(data.get('notes') if 'notes' in data else (row['notes'] or '')).strip()
+    if 'is_active' in data:
+        is_active = 1 if bool(data.get('is_active')) else 0
+    else:
+        is_active = int(row['is_active'] if row['is_active'] is not None else 1)
+
+    conn.execute("""
+        UPDATE factory_holidays
+        SET title_bn = ?, title_en = ?, category = ?, notes = ?, is_active = ?
+        WHERE id = ?
+    """, (title_bn, title_en, category, notes, is_active, hid))
+    conn.commit()
+    conn.close()
+    _invalidate_holidays_cache()
+
+    st_msg = '✅ হলিডে চালু করা হয়েছে' if is_active else '⏸️ হলিডে সাময়িকভাবে বন্ধ (কার্যদিবস) করা হয়েছে'
+    return jsonify({'success': True, 'is_active': bool(is_active), 'message': f'{st_msg}: {title_bn}'})
+
+
+@app.route('/api/holidays/<int:hid>', methods=['DELETE'])
+def api_delete_holiday(hid):
+    conn = get_db()
+    _ensure_factory_holidays_table(conn)
+    row = conn.execute("SELECT title_bn, holiday_date FROM factory_holidays WHERE id = ?", (hid,)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({'success': False, 'message': 'হলিডে রেকর্ড পাওয়া যায়নি।'}), 404
+    conn.execute("DELETE FROM factory_holidays WHERE id = ?", (hid,))
+    conn.commit()
+    conn.close()
+    _invalidate_holidays_cache()
+    return jsonify({'success': True, 'message': f'🗑️ "{row["title_bn"]}" ({_iso_to_bn_date(row["holiday_date"])}) হলিডে তালিকা থেকে মুছে ফেলা হয়েছে।'})
+
+
+@app.route('/api/holidays/seed-bd-garments', methods=['POST'])
+def api_seed_bd_garments_holidays():
+    data = request.get_json(silent=True) or {}
+    try:
+        yr = int(data.get('year') or bd_now().year)
+    except Exception:
+        yr = bd_now().year
+    conn = get_db()
+    added = _seed_bd_garments_holidays(conn, year=yr, only_if_empty=False)
+    conn.close()
+    _invalidate_holidays_cache()
+    if added > 0:
+        msg = f'✅ {_to_bn_digits(yr)} সালের বাংলাদেশ সরকারি ও গার্মেন্টস-এর {_to_bn_digits(added)}টি ছুটি হলিডে তালিকায় যোগ হয়েছে!'
+    else:
+        msg = f'ℹ️ {_to_bn_digits(yr)} সালের সকল সরকারি ও গার্মেন্টস ছুটি ইতিমধ্যেই তালিকায় যুক্ত আছে।'
+    return jsonify({'success': True, 'added': added, 'year': yr, 'message': msg})
 
 def open_browser(port=5050):
     try:

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261213b">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261214a">
 </head>
 <body>
 
@@ -481,6 +481,7 @@
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(6)"><span>⭐</span><span>০৭ কর্মদক্ষতা মূল্যায়ন</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(17)"><span>📝</span><span>১৬ ছুটির আবেদন পত্র</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('leave')"><span>🏖️</span><span>লিভ ম্যানেজমেন্ট ও অনুমোদন</span></button>
+                            <button type="button" class="dash-shortcut-tile" onclick="openHolidayCalendarTab()"><span>🎉</span><span>সরকারি ও ফ্যাক্টরি হলিডে</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('salary')"><span>💵</span><span>মাসিক স্যালারি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('ot')"><span>🧾</span><span>পেরোল ওটি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('summary')"><span>📑</span><span>ফাইনাল সামারি শিট</span></button>
@@ -510,6 +511,7 @@
                                 <input type="date" id="lmRefDateInput" onchange="loadLeaveManagement()" style="background:#ffffff; border:none; border-radius:5px; padding:4px 7px; font-size:12px; font-weight:700; color:#0f172a;">
                             </div>
                             <button type="button" class="dash-action-btn" style="background:#ffffff; color:#0e7490; border-color:#ffffff;" onclick="toggleLmQuickEntry()">➕ নতুন ছুটি এন্ট্রি</button>
+                            <button type="button" class="dash-action-btn" style="background:#7c3aed; border-color:#a78bfa;" onclick="switchLmSubTab('holidays')">🎉 সরকারি ও ফ্যাক্টরি হলিডে</button>
                             <button type="button" class="dash-action-btn" onclick="switchTab(17)">📝 ফর্ম ১৬ (আবেদনপত্র প্রিন্ট)</button>
                             <button type="button" class="dash-action-btn" onclick="loadLeaveManagement(true)">🔄 রিফ্রেশ</button>
                         </div>
@@ -545,6 +547,7 @@
                         <button type="button" class="lm-subtab" id="lmTabBtnPending" onclick="switchLmSubTab('pending')">⏳ পেন্ডিং আবেদন (<span id="lmCntPending">০</span>)</button>
                         <button type="button" class="lm-subtab" id="lmTabBtnUpcoming" onclick="switchLmSubTab('upcoming')">📅 আসন্ন ছুটি (<span id="lmCntUpcoming">০</span>)</button>
                         <button type="button" class="lm-subtab" id="lmTabBtnHistory" onclick="switchLmSubTab('history')">📜 সকল ছুটির ইতিহাস (<span id="lmCntHistory">০</span>)</button>
+                        <button type="button" class="lm-subtab" id="lmTabBtnHolidays" onclick="switchLmSubTab('holidays')">🎉 সরকারি ও ফ্যাক্টরি হলিডে (<span id="lmCntHolidays">০</span>)</button>
                     </div>
 
                     <!-- Sub-view 1: On Leave Today -->
@@ -611,6 +614,72 @@
                         </div>
                         <div id="lmHistoryContainer" style="overflow-x:auto;">
                             <div style="padding:20px; color:#64748b; text-align:center;">কোনো রেকর্ড নেই।</div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-view 5: Government & Manual Factory Holiday Calendar -->
+                    <div id="lmViewHolidays" class="dash-panel" style="display:none; border:1.5px solid #ddd6fe;">
+                        <div class="dash-panel-header" style="flex-wrap:wrap; gap:10px;">
+                            <div>
+                                <h3 class="dash-panel-title" style="color:#6d28d9;">🎉 সরকারি গার্মেন্টস ছুটি ও ফ্যাক্টরি ম্যানুয়াল হলিডে ক্যালেন্ডার</h3>
+                                <div class="dash-panel-sub">শুক্রবার সাপ্তাহিক ছুটি ছাড়াও সরকারি ছুটি (২১শে ফেব্রুয়ারি, ২৬শে মার্চ, ১৪ই এপ্রিল, মে দিবস, ঈদ, ১৬ই ডিসেম্বর ইত্যাদি) ও ফ্যাক্টরির নিজস্ব/ওয়ার্কার রিকোয়েস্ট ছুটি এখানে যোগ করলেই সাথে সাথে সার্ভারে হলিডে হিসেবে কাউন্ট হবে।</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                                <select id="holFilterYear" class="lm-input" onchange="loadHolidays()" style="width:105px; padding:5px 8px; font-weight:700;">
+                                    <option value="2026" selected>২০২৬</option>
+                                    <option value="2027">২০২৭</option>
+                                    <option value="all">সকল বছর</option>
+                                </select>
+                                <select id="holFilterCat" class="lm-input" onchange="loadHolidays()" style="width:155px; padding:5px 8px;">
+                                    <option value="all">সকল ধরন</option>
+                                    <option value="govt">🏛️ সরকারি / গার্মেন্টস</option>
+                                    <option value="factory">🏭 ফ্যাক্টরি / ম্যানুয়াল</option>
+                                </select>
+                                <button type="button" class="btn btn-sm" onclick="seedBdGarmentsHolidays()" style="background:#6d28d9; color:white; border:none; padding:6px 11px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;" title="নির্বাচিত বছরের বাংলাদেশ সরকারি ও গার্মেন্টস ছুটি লোড করুন">🏛️ সরকারি ছুটি লোড</button>
+                            </div>
+                        </div>
+
+                        <!-- Add New Holiday Form (Single Day OR Range) -->
+                        <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:14px; margin-bottom:14px;">
+                            <div style="font-size:12.5px; font-weight:800; color:#5b21b6; margin-bottom:8px;">➕ নতুন সরকারি বা ফ্যাক্টরি (ওয়ার্কার রিকোয়েস্ট) ছুটি যোগ করুন</div>
+                            <div class="lm-form-grid">
+                                <div>
+                                    <label class="lm-lbl">ছুটির ধরন (Category):</label>
+                                    <select id="holCategorySelect" class="lm-input">
+                                        <option value="factory">🏭 ফ্যাক্টরি / ওয়ার্কার রিকোয়েস্ট ছুটি</option>
+                                        <option value="govt">🏛️ সরকারি / গার্মেন্টস ছুটি</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="lm-lbl">শুরুর তারিখ (From):</label>
+                                    <input type="date" id="holFromDate" class="lm-input" onchange="onHolDateChange()">
+                                </div>
+                                <div>
+                                    <label class="lm-lbl">শেষের তারিখ (To - ১ দিনের জন্য একই):</label>
+                                    <input type="date" id="holToDate" class="lm-input">
+                                </div>
+                                <div>
+                                    <label class="lm-lbl">ছুটির নাম (বাংলা):</label>
+                                    <input type="text" id="holTitleBn" class="lm-input" placeholder="যেমনঃ ফ্যাক্টরি বিশেষ ছুটি / ঈদের ছুটি">
+                                </div>
+                                <div style="grid-column: span 3;">
+                                    <label class="lm-lbl">মন্তব্য / নির্দেশনা (ঐচ্ছিক):</label>
+                                    <input type="text" id="holNotes" class="lm-input" placeholder="যেমনঃ ওয়ার্কারদের আবেদনে ব্যবস্থাপনা কর্তৃপক্ষের অনুমোদিত ছুটি / সরকারি প্রজ্ঞাপন">
+                                </div>
+                                <div style="display:flex; align-items:flex-end;">
+                                    <button type="button" class="btn btn-sm" onclick="submitNewHoliday()" style="width:100%; background:#7c3aed; color:white; border:none; padding:8px 14px; border-radius:7px; font-size:13px; font-weight:700; cursor:pointer;">
+                                        ✅ হলিডে যোগ ও চালু করুন
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Holiday Summary Chips -->
+                        <div id="holSummaryStrip" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; font-size:12px;"></div>
+
+                        <!-- Holiday List Table -->
+                        <div id="holTableContainer" style="overflow-x:auto;">
+                            <div style="padding:20px; color:#64748b; text-align:center;">হলিডে তালিকা লোড হচ্ছে...</div>
                         </div>
                     </div>
 
@@ -4020,7 +4089,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261213b"></script>
+    <script src="/static/js/app.js?v=20261214a"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

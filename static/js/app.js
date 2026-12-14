@@ -3995,6 +3995,8 @@ function renderDailyAttendanceTable(records) {
             statusBadge = `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">⏰ ${r.status_bn || 'বিলম্ব'}</span>`;
         } else if (r.status === 'NightPending') {
             statusBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🌙 ${r.status_bn || 'নাইট শিফট (অপেক্ষমাণ)'}</span>`;
+        } else if (r.status === 'Holiday') {
+            statusBadge = `<span style="background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; padding:3px 8px; border-radius:12px; font-weight:700; font-size:11px; display:inline-block; max-width:165px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle;" title="${r.status_bn || 'হলিডে'}">🎉 ${r.status_bn || 'হলিডে'}</span>`;
         } else if (r.status === 'Weekend') {
             statusBadge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🏖️ ${r.status_bn || 'সাপ্তাহিক ছুটি'}</span>`;
         } else if (r.status === 'Leave') {
@@ -4010,6 +4012,8 @@ function renderDailyAttendanceTable(records) {
             shiftBadge = `<span style="background:#fef3c7; color:#92400e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #fcd34d; display:inline-block; white-space:nowrap;">📅 শুক্রবার ডিউটি</span>`;
         } else if (r.shift_type === 'Day') {
             shiftBadge = `<span style="background:#fefce8; color:#854d0e; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #fef08a; display:inline-block; white-space:nowrap;">☀️ ডে শিফট</span>`;
+        } else if (r.shift_type === 'Holiday') {
+            shiftBadge = `<span style="background:#f3e8ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:700; font-size:11px; border:1px solid #d8b4fe; display:inline-block; white-space:nowrap;">${r.shift_badge || '🎉 হলিডে'}</span>`;
         } else if (r.shift_type === 'Night') {
             shiftBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px; border:1px solid #ddd6fe; display:inline-block; white-space:nowrap;">🌙 নাইট শিফট</span>`;
         }
@@ -4737,6 +4741,8 @@ function renderIndividualAttendanceModal(data) {
             statusBadge = `<span style="background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">✅ উপস্থিত</span>`;
         } else if (d.status === 'Late') {
             statusBadge = `<span style="background:#fef3c7; color:#b45309; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">⏰ বিলম্ব</span>`;
+        } else if (d.status === 'Holiday') {
+            statusBadge = `<span style="background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; padding:2px 8px; border-radius:10px; font-weight:700; font-size:11px;">🎉 ${d.status_bn || 'হলিডে'}</span>`;
         } else if (d.status === 'Weekend') {
             statusBadge = `<span style="background:#fefce8; color:#a16207; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">🏖️ ছুটি</span>`;
         } else if (d.status === 'Leave') {
@@ -4750,6 +4756,8 @@ function renderIndividualAttendanceModal(data) {
             shiftBadge = `<span style="background:#fefce8; color:#854d0e; padding:2px 6px; border-radius:10px; font-size:11px; font-weight:600; border:1px solid #fef08a;">☀️ ডে শিফট</span>`;
         } else if (d.shift_type === 'Night') {
             shiftBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:11px; font-weight:600; border:1px solid #ddd6fe;">🌙 নাইট শিফট</span>`;
+        } else if (d.status === 'Holiday') {
+            shiftBadge = `<span style="background:#f3e8ff; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:11px; font-weight:700; border:1px solid #d8b4fe;">${d.shift_badge || '🎉 হলিডে'}</span>`;
         } else if (d.status === 'Weekend') {
             shiftBadge = `<span style="color:#a16207; font-size:11px;">সাপ্তাহিক ছুটি</span>`;
         } else if (d.status === 'Leave') {
@@ -4762,7 +4770,8 @@ function renderIndividualAttendanceModal(data) {
         }
 
         const isFri = d.is_friday;
-        const rowBg = isFri ? 'background:#fffbeb;' : (idx % 2 === 1 ? 'background:#f8fafc;' : '');
+        const isHol = d.is_holiday || d.status === 'Holiday';
+        const rowBg = isHol ? 'background:#faf5ff;' : (isFri ? 'background:#fffbeb;' : (idx % 2 === 1 ? 'background:#f8fafc;' : ''));
 
         rowsHtml += `
             <tr style="border-bottom:1px solid #cbd5e1; ${rowBg}">
@@ -5075,8 +5084,9 @@ function renderMonthlyOtSubtotalDaily(records) {
     headHtml += '<th style="border:1px solid #475569; padding:5px 6px; text-align:left; min-width:130px;">Name</th>';
     headHtml += '<th style="border:1px solid #475569; padding:5px 4px;">Section</th>';
     dayHeaders.forEach(dh => {
-        const bg = dh.is_friday ? 'background:#92400e; color:#fef3c7;' : '';
-        headHtml += `<th style="border:1px solid #475569; padding:4px 2px; min-width:22px; font-size:10px; ${bg}" title="${dh.date}${dh.is_friday ? ' (শুক্রবার)' : ''}">${dh.day}</th>`;
+        const bg = dh.is_holiday ? 'background:#6d28d9; color:#f3e8ff;' : (dh.is_friday ? 'background:#92400e; color:#fef3c7;' : '');
+        const tip = dh.is_holiday ? ` (হলিডে: ${dh.holiday_title || 'সরকারি/ফ্যাক্টরি ছুটি'})` : (dh.is_friday ? ' (শুক্রবার)' : '');
+        headHtml += `<th style="border:1px solid #475569; padding:4px 2px; min-width:22px; font-size:10px; ${bg}" title="${dh.date}${tip}">${dh.day}</th>`;
     });
     headHtml += '<th style="border:1px solid #475569; padding:5px 4px; background:#0f172a;">OT দিন</th>';
     headHtml += '<th style="border:1px solid #475569; padding:5px 5px; background:#c2410c; color:white;">মাসিক OT সাবটোটাল (ঘণ্টা)</th>';
@@ -5366,15 +5376,25 @@ function renderDashboard(data) {
     const leavePendingCnt = lo.pending_count ?? att.pending_leave_count ?? 0;
     const lbt = lo.by_type || att.leave_by_type || {};
 
-    if (att.is_friday) {
+    const ho = data.holiday_overview || {};
+    if (att.is_holiday || ho.is_today_holiday) {
+        const hTitle = att.holiday_title || ho.today_holiday_title || 'সরকারি/ফ্যাক্টরি ছুটি';
+        setTxt('dashKpiPresent', `🎉 আজ হলিডে`);
+        setHtml('dashKpiAttChips', `<span class="dash-mini-chip" style="background:#f3e8ff; color:#6d28d9;" onclick="event.stopPropagation(); openHolidayCalendarTab()">🎉 ${hTitle}</span> <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">ডিউটি: ${att.present_count || 0} জন</span>`);
+    } else if (att.is_friday) {
         setTxt('dashKpiPresent', `শুক্রবার ছুটি`);
         setHtml('dashKpiAttChips', `<span class="dash-mini-chip" style="background:#fef3c7; color:#92400e;">🏖️ সাপ্তাহিক ছুটি</span> <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">ডিউটি: ${att.present_count || 0} জন</span>`);
     } else {
+        const nextHol = (ho.upcoming_holidays && ho.upcoming_holidays.length) ? ho.upcoming_holidays[0] : null;
+        const nextHolChip = (nextHol && nextHol.days_left <= 7)
+            ? `<span class="dash-mini-chip" style="background:#f3e8ff; color:#6d28d9;" onclick="event.stopPropagation(); openHolidayCalendarTab()" title="${nextHol.title_bn}">🎉 ${nextHol.date_bn} হলিডে</span>`
+            : '';
         setTxt('dashKpiPresent', `${att.present_count || 0} জন (${att.attendance_pct || 0}%)`);
         setHtml('dashKpiAttChips', `
             <span class="dash-mini-chip" style="background:#fef3c7; color:#b45309;" onclick="event.stopPropagation(); dashGoDailyAtt('Late')">⏰ বিলম্ব: ${att.late_count || 0}</span>
             <span class="dash-mini-chip" style="background:#fee2e2; color:#b91c1c;" onclick="event.stopPropagation(); dashGoDailyAtt('Absent')">❌ অনুপস্থিত: ${att.absent_count || 0}</span>
             <span class="dash-mini-chip" style="background:#ecfeff; color:#0e7490;" onclick="event.stopPropagation(); switchMainModule('leave')">🏖️ ছুটি: ${leaveTodayCnt}</span>
+            ${nextHolChip}
         `);
     }
 
@@ -5505,19 +5525,23 @@ function renderDashboardSevenDayChart(trend) {
 
     const maxTot = Math.max(1, ...trend.map(d => (d.present || 0) + (d.absent || 0)));
     container.innerHTML = trend.map(d => {
-        const pPct = d.is_friday ? 0 : Math.round(((d.present || 0) / maxTot) * 100);
-        const aPct = d.is_friday ? 0 : Math.round(((d.absent || 0) / maxTot) * 100);
-        const barInner = d.is_friday
-            ? `<div class="dash-bar-friday" style="height:35%;" title="শুক্রবার সাপ্তাহিক ছুটি"></div>`
-            : `<div class="dash-bar-present" style="height:${pPct}%;"></div><div class="dash-bar-absent" style="height:${aPct}%;"></div>`;
-        const topLbl = d.is_friday ? 'ছুটি' : `${d.present}`;
+        const isOff = d.is_friday || d.is_holiday;
+        const pPct = isOff ? 0 : Math.round(((d.present || 0) / maxTot) * 100);
+        const aPct = isOff ? 0 : Math.round(((d.absent || 0) / maxTot) * 100);
+        const barInner = d.is_holiday
+            ? `<div style="width:100%; height:40%; background:linear-gradient(180deg,#8b5cf6,#6d28d9); border-radius:4px;" title="হলিডে: ${d.holiday_title || 'সরকারি/ফ্যাক্টরি ছুটি'}"></div>`
+            : (d.is_friday
+                ? `<div class="dash-bar-friday" style="height:35%;" title="শুক্রবার সাপ্তাহিক ছুটি"></div>`
+                : `<div class="dash-bar-present" style="height:${pPct}%;"></div><div class="dash-bar-absent" style="height:${aPct}%;"></div>`);
+        const topLbl = d.is_holiday ? 'হলিডে' : (d.is_friday ? 'ছুটি' : `${d.present}`);
+        const topColor = d.is_holiday ? '#6d28d9' : (d.is_friday ? '#b45309' : '#15803d');
         const otBadge = d.ot_hours > 0
             ? `<span style="background:#ffedd5; color:#c2410c; font-size:9.5px; font-weight:800; padding:1px 5px; border-radius:4px;">⚡${d.ot_hours}h</span>`
             : `<span style="font-size:9.5px; color:#94a3b8;">0h</span>`;
 
         return `
-            <div class="dash-bar-col" onclick="dashGoDailyAttDate('${d.date}')" title="${d.date} (${d.weekday_bn}) — উপস্থিত: ${d.present}, অনুপস্থিত: ${d.absent}, ওটি: ${d.ot_hours} ঘণ্টা। ক্লিক করে দেখুন।">
-                <div style="font-size:11px; font-weight:800; color:${d.is_friday ? '#b45309' : '#15803d'};">${topLbl}</div>
+            <div class="dash-bar-col" onclick="dashGoDailyAttDate('${d.date}')" title="${d.date} (${d.weekday_bn})${d.is_holiday ? ' — হলিডে: ' + d.holiday_title : ''} — উপস্থিত: ${d.present}, অনুপস্থিত: ${d.absent}, ওটি: ${d.ot_hours} ঘণ্টা। ক্লিক করে দেখুন।">
+                <div style="font-size:11px; font-weight:800; color:${topColor};">${topLbl}</div>
                 <div class="dash-bar-stack">${barInner}</div>
                 ${otBadge}
                 <div style="font-size:10.5px; font-weight:700; color:#1e293b;">${d.label_short}</div>
@@ -5956,6 +5980,7 @@ async function loadLeaveManagement(forceRefresh = false, _retryCount = 0) {
         renderLmPendingTable();
         renderLmUpcomingTable();
         renderLmHistoryTable();
+        loadHolidays(true);
     } catch (e) {
         console.error('Leave Management load error:', e);
         if (_retryCount < 1) {
@@ -5979,7 +6004,8 @@ function switchLmSubTab(tabKey) {
         today: ['lmTabBtnToday', 'lmViewToday'],
         pending: ['lmTabBtnPending', 'lmViewPending'],
         upcoming: ['lmTabBtnUpcoming', 'lmViewUpcoming'],
-        history: ['lmTabBtnHistory', 'lmViewHistory']
+        history: ['lmTabBtnHistory', 'lmViewHistory'],
+        holidays: ['lmTabBtnHolidays', 'lmViewHolidays']
     };
     Object.keys(map).forEach(k => {
         const [btnId, viewId] = map[k];
@@ -5988,6 +6014,231 @@ function switchLmSubTab(tabKey) {
         if (btn) btn.classList.toggle('active', k === tabKey);
         if (view) view.style.display = (k === tabKey) ? 'block' : 'none';
     });
+    if (tabKey === 'holidays') {
+        loadHolidays();
+    }
+}
+
+function openHolidayCalendarTab() {
+    switchMainModule('leave');
+    setTimeout(() => switchLmSubTab('holidays'), 80);
+}
+
+let _holidaysData = [];
+
+function _initHolidayDefaultDates() {
+    const todayIso = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+    const f = document.getElementById('holFromDate');
+    const t = document.getElementById('holToDate');
+    if (f && !f.value) f.value = todayIso;
+    if (t && !t.value) t.value = todayIso;
+}
+
+function onHolDateChange() {
+    const f = document.getElementById('holFromDate')?.value || '';
+    const t = document.getElementById('holToDate');
+    if (f && t && (!t.value || t.value < f)) {
+        t.value = f;
+    }
+}
+
+async function loadHolidays(silentCountOnly = false) {
+    _initHolidayDefaultDates();
+    const yr = document.getElementById('holFilterYear')?.value || '2026';
+    const cat = document.getElementById('holFilterCat')?.value || 'all';
+    try {
+        const res = await fetch(`/api/holidays?year=${encodeURIComponent(yr)}&category=${encodeURIComponent(cat)}&_t=${Date.now()}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (!data || !data.success) return;
+        _holidaysData = data.holidays || [];
+        const c = data.counts || {};
+        const cntEl = document.getElementById('lmCntHolidays');
+        if (cntEl) cntEl.innerText = toBnNum(c.active ?? _holidaysData.length);
+        if (silentCountOnly && _lmActiveSubTab !== 'holidays') return;
+
+        const strip = document.getElementById('holSummaryStrip');
+        if (strip) {
+            strip.innerHTML = `
+                <span class="dash-mini-chip" style="background:#f3e8ff; color:#6d28d9;">🎉 সক্রিয় হলিডে: <strong>${toBnNum(c.active || 0)} দিন</strong></span>
+                <span class="dash-mini-chip" style="background:#dbeafe; color:#1d4ed8;">🏛️ সরকারি / গার্মেন্টস: <strong>${toBnNum(c.govt || 0)} দিন</strong></span>
+                <span class="dash-mini-chip" style="background:#ffedd5; color:#c2410c;">🏭 ফ্যাক্টরি / ম্যানুয়াল: <strong>${toBnNum(c.factory || 0)} দিন</strong></span>
+                <span class="dash-mini-chip" style="background:#dcfce7; color:#15803d;">📅 আসন্ন ছুটি: <strong>${toBnNum(c.upcoming || 0)} দিন</strong></span>
+            `;
+        }
+
+        const box = document.getElementById('holTableContainer');
+        if (!box) return;
+        if (!_holidaysData.length) {
+            box.innerHTML = `<div style="padding:24px; text-align:center; color:#64748b; font-size:13px;">এই ফিল্টারে কোনো হলিডে পাওয়া যায়নি। উপর থেকে নতুন ছুটি যোগ করুন বা “🏛️ সরকারি ছুটি লোড” বাটনে ক্লিক করুন।</div>`;
+            return;
+        }
+
+        box.innerHTML = `
+            <table class="dash-table">
+                <thead>
+                    <tr>
+                        <th>ক্রমিক</th>
+                        <th>তারিখ</th>
+                        <th>বার</th>
+                        <th style="text-align:left;">ছুটির নাম ও বিবরণ</th>
+                        <th>ধরন</th>
+                        <th>সার্ভার স্ট্যাটাস</th>
+                        <th>অ্যাকশন</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${_holidaysData.map((h, i) => {
+                        const catBadge = h.category === 'factory'
+                            ? `<span class="lm-badge" style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74;">🏭 ফ্যাক্টরি / ম্যানুয়াল</span>`
+                            : `<span class="lm-badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd;">🏛️ সরকারি / গার্মেন্টস</span>`;
+                        const stBadge = h.is_active
+                            ? `<span class="lm-badge lm-badge-approved">✅ চালু (হলিডে)</span>`
+                            : `<span class="lm-badge lm-badge-cancelled">⏸️ বন্ধ (কার্যদিবস)</span>`;
+                        const rowStyle = h.is_today
+                            ? 'background:#f3e8ff; font-weight:700;'
+                            : (!h.is_active ? 'opacity:0.65; background:#f8fafc;' : '');
+                        return `
+                            <tr style="${rowStyle}">
+                                <td>${toBnNum(i + 1)}</td>
+                                <td style="font-weight:800; color:#0f172a; white-space:nowrap;">${h.date_bn}${h.is_today ? ' <span style="color:#6d28d9;">(আজ)</span>' : ''}</td>
+                                <td style="${h.is_friday ? 'color:#b45309; font-weight:700;' : ''}">${h.weekday_bn}</td>
+                                <td style="text-align:left;">
+                                    <strong style="color:#0f172a;">${h.title_bn}</strong>
+                                    ${h.notes ? `<div style="font-size:11px; color:#64748b;">${h.notes}</div>` : ''}
+                                </td>
+                                <td>${catBadge}</td>
+                                <td>${stBadge}</td>
+                                <td style="white-space:nowrap;">
+                                    <button type="button" class="dash-link-btn" onclick="toggleHolidayActive(${h.id}, ${h.is_active ? 'false' : 'true'})" title="হলিডে চালু বা বন্ধ করুন">
+                                        ${h.is_active ? '⏸️ বন্ধ করুন' : '✅ চালু করুন'}
+                                    </button>
+                                    <button type="button" class="dash-link-btn" onclick="editHolidayById(${h.id})" title="ছুটির নাম এডিট করুন">✏️</button>
+                                    <button type="button" class="dash-link-btn" style="background:#fee2e2; border-color:#fca5a5; color:#b91c1c;" onclick="deleteHoliday(${h.id})" title="হলিডে মুছুন">🗑️</button>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        `;
+    } catch (e) {
+        console.error('Holiday load error:', e);
+    }
+}
+
+async function submitNewHoliday() {
+    const category = document.getElementById('holCategorySelect')?.value || 'factory';
+    const from_date = (document.getElementById('holFromDate')?.value || '').trim();
+    const to_date = (document.getElementById('holToDate')?.value || from_date).trim();
+    const title_bn = (document.getElementById('holTitleBn')?.value || '').trim();
+    const notes = (document.getElementById('holNotes')?.value || '').trim();
+
+    if (!from_date || !title_bn) {
+        alert('⚠️ অনুগ্রহ করে ছুটির তারিখ এবং ছুটির নাম লিখুন।');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/holidays', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from_date, to_date, title_bn, category, notes })
+        });
+        const data = await res.json();
+        if (data.success) {
+            const tEl = document.getElementById('holTitleBn');
+            const nEl = document.getElementById('holNotes');
+            if (tEl) tEl.value = '';
+            if (nEl) nEl.value = '';
+            const yrSel = document.getElementById('holFilterYear');
+            const addedYr = from_date.slice(0, 4);
+            if (yrSel && yrSel.value !== 'all' && yrSel.value !== addedYr) {
+                yrSel.value = 'all';
+            }
+            alert(data.message);
+            await loadHolidays();
+        } else {
+            alert(`⚠️ ${data.message || 'যোগ করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function toggleHolidayActive(hid, newActive) {
+    try {
+        const res = await fetch(`/api/holidays/${hid}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: newActive })
+        });
+        const data = await res.json();
+        if (data.success) {
+            await loadHolidays();
+        } else {
+            alert(`⚠️ ${data.message || 'আপডেট করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function editHolidayById(hid) {
+    const h = _holidaysData.find(x => x.id === hid);
+    if (!h) return;
+    const newTitle = prompt('ছুটির নতুন নাম লিখুন:', h.title_bn);
+    if (newTitle === null || !newTitle.trim()) return;
+    const newNotes = prompt('মন্তব্য / নোট (ঐচ্ছিক):', h.notes || '');
+    if (newNotes === null) return;
+    try {
+        const res = await fetch(`/api/holidays/${hid}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title_bn: newTitle.trim(), notes: newNotes.trim() })
+        });
+        const data = await res.json();
+        if (data.success) {
+            await loadHolidays();
+        } else {
+            alert(`⚠️ ${data.message || 'আপডেট করা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function deleteHoliday(hid) {
+    const h = _holidaysData.find(x => x.id === hid);
+    if (!confirm(`"${h ? h.title_bn : 'এই হলিডে'}" মুছে ফেলতে চান? মুছে ফেললে ওই দিনটি সাধারণ কার্যদিবস হিসেবে গণ্য হবে।`)) return;
+    try {
+        const res = await fetch(`/api/holidays/${hid}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+            alert(data.message);
+            await loadHolidays();
+        } else {
+            alert(`⚠️ ${data.message || 'মুছা যায়নি।'}`);
+        }
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function seedBdGarmentsHolidays() {
+    const yrSel = document.getElementById('holFilterYear')?.value || '2026';
+    const targetYr = (yrSel === 'all') ? 2026 : parseInt(yrSel, 10);
+    try {
+        const res = await fetch('/api/holidays/seed-bd-garments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ year: targetYr })
+        });
+        const data = await res.json();
+        alert(data.message || 'সম্পন্ন হয়েছে।');
+        await loadHolidays();
+    } catch (e) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
 }
 
 function _lmTypeBadge(t) {
