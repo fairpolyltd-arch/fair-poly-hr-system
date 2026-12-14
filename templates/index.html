@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261214a">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261214b">
 </head>
 <body>
 
@@ -699,14 +699,22 @@
                                     <option value="">-- কর্মী নির্বাচন করুন --</option>
                                 </select>
                             </div>
-                            <div>
-                                <label class="lm-lbl">ছুটির ধরন:</label>
-                                <select id="lmTypeSelect" class="lm-input" onchange="onLmDateChange()">
-                                    <option value="CL">নৈমিত্তিক ছুটি (CL)</option>
-                                    <option value="SL">অসুস্থতাজনিত ছুটি (SL)</option>
-                                    <option value="EL">অর্জিত / বার্ষিক ছুটি (EL)</option>
-                                    <option value="ML">মাতৃত্বকালীন ছুটি (ML)</option>
-                                </select>
+                            <div style="grid-column: span 2;">
+                                <label class="lm-lbl">ছুটির ধরন (একই সাথে একাধিক যেমন CL + EL নির্বাচন করতে পারবেন):</label>
+                                <div id="lmTypeChecksWrap" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:4px 0;">
+                                    <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1.5px solid #86efac; background:#f0fdf4; border-radius:7px; font-size:12px; font-weight:700; color:#15803d; cursor:pointer;">
+                                        <input type="checkbox" class="lm-type-chk" id="lmChkCL" value="CL" checked onchange="onLmTypeChecksChange()"> CL (নৈমিত্তিক)
+                                    </label>
+                                    <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1.5px solid #93c5fd; background:#eff6ff; border-radius:7px; font-size:12px; font-weight:700; color:#0369a1; cursor:pointer;">
+                                        <input type="checkbox" class="lm-type-chk" id="lmChkEL" value="EL" onchange="onLmTypeChecksChange()"> EL (অর্জিত)
+                                    </label>
+                                    <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1.5px solid #fcd34d; background:#fffbeb; border-radius:7px; font-size:12px; font-weight:700; color:#b45309; cursor:pointer;">
+                                        <input type="checkbox" class="lm-type-chk" id="lmChkSL" value="SL" onchange="onLmTypeChecksChange()"> SL (অসুস্থতা)
+                                    </label>
+                                    <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1.5px solid #f9a8d4; background:#fdf2f8; border-radius:7px; font-size:12px; font-weight:700; color:#be185d; cursor:pointer;">
+                                        <input type="checkbox" class="lm-type-chk" id="lmChkML" value="ML" onchange="onLmTypeChecksChange()"> ML (মাতৃত্ব)
+                                    </label>
+                                </div>
                             </div>
                             <div>
                                 <label class="lm-lbl">ছুটি শুরু (From):</label>
@@ -718,7 +726,25 @@
                             </div>
                             <div>
                                 <label class="lm-lbl">মোট দিন:</label>
-                                <input type="number" id="lmDays" class="lm-input" min="1" value="1" style="text-align:center; font-weight:700;">
+                                <input type="number" id="lmDays" class="lm-input" min="1" value="1" oninput="onLmTotalDaysInput()" style="text-align:center; font-weight:700;">
+                            </div>
+                            <div id="lmSplitDaysRow" style="display:none; grid-column: span 3; background:#ecfeff; border:1.5px dashed #0891b2; border-radius:8px; padding:8px 12px;">
+                                <div style="font-size:11.5px; font-weight:800; color:#0e7490; margin-bottom:6px;">🔀 সম্মিলিত ছুটির দিন বিভাজন (প্রতিটি ধরনে কত দিন কাটবে লিখুন):</div>
+                                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                                    <span id="lmSplitWrapCL" style="display:none; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#15803d;">
+                                        CL দিন: <input type="number" id="lmSplitCL" min="0" value="0" oninput="onLmSplitInputChange()" style="width:58px; padding:4px 6px; border:1px solid #86efac; border-radius:5px; text-align:center; font-weight:700;">
+                                    </span>
+                                    <span id="lmSplitWrapEL" style="display:none; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#0369a1;">
+                                        EL দিন: <input type="number" id="lmSplitEL" min="0" value="0" oninput="onLmSplitInputChange()" style="width:58px; padding:4px 6px; border:1px solid #93c5fd; border-radius:5px; text-align:center; font-weight:700;">
+                                    </span>
+                                    <span id="lmSplitWrapSL" style="display:none; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#b45309;">
+                                        SL দিন: <input type="number" id="lmSplitSL" min="0" value="0" oninput="onLmSplitInputChange()" style="width:58px; padding:4px 6px; border:1px solid #fcd34d; border-radius:5px; text-align:center; font-weight:700;">
+                                    </span>
+                                    <span id="lmSplitWrapML" style="display:none; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#be185d;">
+                                        ML দিন: <input type="number" id="lmSplitML" min="0" value="0" oninput="onLmSplitInputChange()" style="width:58px; padding:4px 6px; border:1px solid #f9a8d4; border-radius:5px; text-align:center; font-weight:700;">
+                                    </span>
+                                    <span id="lmSplitSumBadge" style="font-size:12px; font-weight:800; color:#0f172a; background:#ffffff; padding:4px 9px; border-radius:6px; border:1px solid #cbd5e1;">মোট: ১ দিন</span>
+                                </div>
                             </div>
                             <div style="grid-column: span 2;">
                                 <label class="lm-lbl">ছুটির কারণ:</label>
@@ -2627,14 +2653,28 @@
                                     <input type="text" id="laAppDateInput" placeholder="০৯/১২/২০২৬" oninput="syncLeaveAppPreview()" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:5px; width:105px; font-size:12.5px;">
                                 </div>
                                 <div>
-                                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:3px;">ছুটির ধরনঃ</label>
-                                    <select id="laTypeSelect" onchange="syncLeaveAppPreview()" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; background:white;">
-                                        <option value="">নির্বাচন করুন...</option>
-                                        <option value="CL">নৈমিত্তিক (CL)</option>
-                                        <option value="SL">অসুস্থতা (SL)</option>
-                                        <option value="EL">অর্জিত (EL)</option>
-                                        <option value="ML">মাতৃত্বকালীন (ML)</option>
-                                    </select>
+                                    <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:3px;">ছুটির ধরন (CL + EL একসাথে নিতে একাধিক টিক দিন):</label>
+                                    <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+                                        <label style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border:1px solid #86efac; background:#f0fdf4; border-radius:5px; font-size:11.5px; font-weight:700; color:#15803d; cursor:pointer;">
+                                            <input type="checkbox" class="la-type-chk" id="laChkCL" value="CL" onchange="onLaTypeChecksChange()"> CL
+                                        </label>
+                                        <label style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border:1px solid #93c5fd; background:#eff6ff; border-radius:5px; font-size:11.5px; font-weight:700; color:#0369a1; cursor:pointer;">
+                                            <input type="checkbox" class="la-type-chk" id="laChkEL" value="EL" onchange="onLaTypeChecksChange()"> EL
+                                        </label>
+                                        <label style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border:1px solid #fcd34d; background:#fffbeb; border-radius:5px; font-size:11.5px; font-weight:700; color:#b45309; cursor:pointer;">
+                                            <input type="checkbox" class="la-type-chk" id="laChkSL" value="SL" onchange="onLaTypeChecksChange()"> SL
+                                        </label>
+                                        <label style="display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border:1px solid #f9a8d4; background:#fdf2f8; border-radius:5px; font-size:11.5px; font-weight:700; color:#be185d; cursor:pointer;">
+                                            <input type="checkbox" class="la-type-chk" id="laChkML" value="ML" onchange="onLaTypeChecksChange()"> ML
+                                        </label>
+                                    </div>
+                                    <div id="laSplitDaysBox" style="display:none; margin-top:5px; padding:5px 8px; background:#ecfeff; border:1px dashed #0891b2; border-radius:6px; font-size:11px; gap:8px; flex-wrap:wrap; align-items:center;">
+                                        <span style="font-weight:800; color:#0e7490;">বিভাজন:</span>
+                                        <span id="laSplitWrapCL" style="display:none; align-items:center; gap:3px; color:#15803d; font-weight:700;">CL <input type="number" id="laSplitCL" min="0" value="0" oninput="onLaSplitInputChange()" style="width:44px; padding:2px 4px; border:1px solid #86efac; border-radius:4px; text-align:center; font-size:11.5px; font-weight:700;"></span>
+                                        <span id="laSplitWrapEL" style="display:none; align-items:center; gap:3px; color:#0369a1; font-weight:700;">EL <input type="number" id="laSplitEL" min="0" value="0" oninput="onLaSplitInputChange()" style="width:44px; padding:2px 4px; border:1px solid #93c5fd; border-radius:4px; text-align:center; font-size:11.5px; font-weight:700;"></span>
+                                        <span id="laSplitWrapSL" style="display:none; align-items:center; gap:3px; color:#b45309; font-weight:700;">SL <input type="number" id="laSplitSL" min="0" value="0" oninput="onLaSplitInputChange()" style="width:44px; padding:2px 4px; border:1px solid #fcd34d; border-radius:4px; text-align:center; font-size:11.5px; font-weight:700;"></span>
+                                        <span id="laSplitWrapML" style="display:none; align-items:center; gap:3px; color:#be185d; font-weight:700;">ML <input type="number" id="laSplitML" min="0" value="0" oninput="onLaSplitInputChange()" style="width:44px; padding:2px 4px; border:1px solid #f9a8d4; border-radius:4px; text-align:center; font-size:11.5px; font-weight:700;"></span>
+                                    </div>
                                 </div>
                                 <div>
                                     <label style="display:block; font-size:11.5px; font-weight:700; color:#334155; margin-bottom:3px;">ছুটির শুরু (From):</label>
@@ -4089,7 +4129,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261214a"></script>
+    <script src="/static/js/app.js?v=20261214b"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

@@ -980,10 +980,16 @@ function updateLeaveSummaryChips() {
 
     currentLeaveRecords.forEach(r => {
         if (_getEntryYear(r, targetYear) !== targetYear) return;
-        const d = parseFloat(r.days) || 0;
-        if (r.type === 'CL') clTotal += d;
-        else if (r.type === 'SL') slTotal += d;
-        else if (r.type === 'EL') elTotal += d;
+        if (r.breakdown && typeof r.breakdown === 'object' && Object.keys(r.breakdown).length > 0) {
+            clTotal += parseFloat(r.breakdown.CL || 0) || 0;
+            slTotal += parseFloat(r.breakdown.SL || 0) || 0;
+            elTotal += parseFloat(r.breakdown.EL || 0) || 0;
+        } else {
+            const d = parseFloat(r.days) || 0;
+            if (r.type === 'CL') clTotal += d;
+            else if (r.type === 'SL') slTotal += d;
+            else if (r.type === 'EL') elTotal += d;
+        }
     });
 
     const maxCl = (currentLeaveEntitlement && currentLeaveEntitlement.cl_entitled !== undefined) ? currentLeaveEntitlement.cl_entitled : 10;
@@ -1039,16 +1045,18 @@ function renderLeaveEntriesMasterTable() {
 
     currentLeaveRecords.forEach((entry, idx) => {
         let typeBadge = '';
-        let typeName = '';
-        if (entry.type === 'CL') {
+        if (entry.breakdown && typeof entry.breakdown === 'object' && Object.keys(entry.breakdown).length > 1) {
+            const parts = Object.entries(entry.breakdown).filter(([, v]) => Number(v) > 0).map(([k, v]) => {
+                const cls = k === 'CL' ? 'badge-leave-cl' : (k === 'SL' ? 'badge-leave-sl' : 'badge-leave-el');
+                return `<span class="badge-leave ${cls}" style="margin-right:3px;">${k}: ${toBnNum(v)} দিন</span>`;
+            });
+            typeBadge = parts.join(' ');
+        } else if (entry.type === 'CL') {
             typeBadge = '<span class="badge-leave badge-leave-cl">নৈমিত্তিক (CL)</span>';
-            typeName = 'নৈমিত্তিক ছুটি';
         } else if (entry.type === 'SL') {
             typeBadge = '<span class="badge-leave badge-leave-sl">অসুস্থতা (SL)</span>';
-            typeName = 'অসুস্থতাজনিত ছুটি';
         } else {
             typeBadge = '<span class="badge-leave badge-leave-el">অর্জিত (EL)</span>';
-            typeName = 'অর্জিত ছুটি';
         }
 
         const dateRangeText = entry.endIso && entry.endIso !== entry.startIso
@@ -1137,20 +1145,29 @@ function renderForm9Table() {
     const yearRecords = (currentLeaveRecords || []).filter(r => _getEntryYear(r, targetYear) === targetYear);
 
     yearRecords.forEach((r) => {
-        const d = parseFloat(r.days) || 0;
         let takenCL = '-';
         let takenSL = '-';
         let takenEL = '-';
 
-        if (r.type === 'CL') {
-            remCL = Math.max(0, remCL - d);
-            takenCL = `<strong>${toBnNum(d)} দিন</strong>`;
-        } else if (r.type === 'SL') {
-            remSL = Math.max(0, remSL - d);
-            takenSL = `<strong>${toBnNum(d)} দিন</strong>`;
-        } else if (r.type === 'EL') {
-            remEL = Math.max(0, remEL - d);
-            takenEL = `<strong>${toBnNum(d)} দিন</strong>`;
+        if (r.breakdown && typeof r.breakdown === 'object' && Object.keys(r.breakdown).length > 0) {
+            const dCl = parseFloat(r.breakdown.CL || 0) || 0;
+            const dSl = parseFloat(r.breakdown.SL || 0) || 0;
+            const dEl = parseFloat(r.breakdown.EL || 0) || 0;
+            if (dCl > 0) { remCL = Math.max(0, remCL - dCl); takenCL = `<strong>${toBnNum(dCl)} দিন</strong>`; }
+            if (dSl > 0) { remSL = Math.max(0, remSL - dSl); takenSL = `<strong>${toBnNum(dSl)} দিন</strong>`; }
+            if (dEl > 0) { remEL = Math.max(0, remEL - dEl); takenEL = `<strong>${toBnNum(dEl)} দিন</strong>`; }
+        } else {
+            const d = parseFloat(r.days) || 0;
+            if (r.type === 'CL') {
+                remCL = Math.max(0, remCL - d);
+                takenCL = `<strong>${toBnNum(d)} দিন</strong>`;
+            } else if (r.type === 'SL') {
+                remSL = Math.max(0, remSL - d);
+                takenSL = `<strong>${toBnNum(d)} দিন</strong>`;
+            } else if (r.type === 'EL') {
+                remEL = Math.max(0, remEL - d);
+                takenEL = `<strong>${toBnNum(d)} দিন</strong>`;
+            }
         }
 
         const dateDesc = `${r.dateBn} (${r.reason || 'ছুটি'})`;
@@ -1690,9 +1707,69 @@ function _syncDirectEditsBackToInputs() {
 }
 
 function onLeaveTypeChipClick(type) {
-    const sel = document.getElementById('laTypeSelect');
-    if (!sel) return;
-    sel.value = (sel.value === type) ? '' : type;
+    const chk = document.getElementById(`laChk${type}`);
+    if (chk) {
+        chk.checked = !chk.checked;
+        onLaTypeChecksChange();
+    }
+}
+
+function getLaSelectedTypesAndBreakdown() {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`laChk${k}`)?.checked);
+    const totalDays = parseInt(toEnNum(document.getElementById('laDaysInput')?.value || '0'), 10) || 0;
+    const breakdown = {};
+    if (selected.length === 1) {
+        breakdown[selected[0]] = totalDays || 1;
+    } else if (selected.length > 1) {
+        selected.forEach(k => {
+            const v = parseInt(document.getElementById(`laSplit${k}`)?.value || '0', 10) || 0;
+            if (v > 0) breakdown[k] = v;
+        });
+    }
+    const canonType = selected.join('+');
+    const sumDays = selected.length > 1 ? Object.values(breakdown).reduce((a, b) => a + b, 0) : totalDays;
+    return { selected, leaveType: canonType, breakdown, totalDays: sumDays || totalDays };
+}
+
+function onLaTypeChecksChange(autoDistribute = true) {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`laChk${k}`)?.checked);
+    const box = document.getElementById('laSplitDaysBox');
+    if (box) box.style.display = selected.length > 1 ? 'flex' : 'none';
+    order.forEach(k => {
+        const w = document.getElementById(`laSplitWrap${k}`);
+        if (w) w.style.display = (selected.length > 1 && selected.includes(k)) ? 'inline-flex' : 'none';
+    });
+    if (selected.length > 1 && autoDistribute) {
+        const tot = Math.max(selected.length, parseInt(toEnNum(document.getElementById('laDaysInput')?.value || '0'), 10) || selected.length);
+        const curSum = selected.reduce((acc, k) => acc + (parseInt(document.getElementById(`laSplit${k}`)?.value || '0', 10) || 0), 0);
+        if (curSum !== tot) {
+            let rem = tot;
+            selected.forEach((k, idx) => {
+                const inp = document.getElementById(`laSplit${k}`);
+                if (!inp) return;
+                if (idx === selected.length - 1) {
+                    inp.value = Math.max(1, rem);
+                } else {
+                    const share = Math.max(1, Math.floor(tot / selected.length));
+                    inp.value = share;
+                    rem -= share;
+                }
+            });
+        }
+    }
+    syncLeaveAppPreview();
+}
+
+function onLaSplitInputChange() {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`laChk${k}`)?.checked);
+    if (selected.length > 1) {
+        const sum = selected.reduce((acc, k) => acc + (parseInt(document.getElementById(`laSplit${k}`)?.value || '0', 10) || 0), 0);
+        const daysIn = document.getElementById('laDaysInput');
+        if (daysIn && sum > 0) daysIn.value = toBnNum(sum);
+    }
     syncLeaveAppPreview();
 }
 
@@ -1778,10 +1855,9 @@ async function resetLeaveFormTemplate() {
 
 async function saveLeaveAppToEmployee(mode = 'Approved') {
     const empId = (document.getElementById('emp_id_en')?.value || '').trim();
-    const leaveType = (document.getElementById('laTypeSelect')?.value || '').trim();
+    const { selected, leaveType, breakdown, totalDays } = getLaSelectedTypesAndBreakdown();
     const fromDate = (document.getElementById('laFromDateInput')?.value || '').trim();
     const toDate = (document.getElementById('laToDateInput')?.value || fromDate).trim();
-    const daysRaw = toEnNum(document.getElementById('laDaysInput')?.value || '');
     const reason = (document.getElementById('laReasonInput')?.value || '').trim();
     const leaveAddress = (document.getElementById('laAddressInput')?.value || '').trim();
     const rejectReason = (document.getElementById('laRejectReasonInput')?.value || '').trim();
@@ -1791,8 +1867,12 @@ async function saveLeaveAppToEmployee(mode = 'Approved') {
         alert('⚠️ অনুগ্রহ করে আগে একজন কর্মী নির্বাচন করুন।');
         return;
     }
-    if (!leaveType || !fromDate) {
-        alert('⚠️ ছুটি জমা দিতে অনুগ্রহ করে "ছুটির ধরন (CL/SL/EL/ML)" এবং "ছুটির শুরু (From)" তারিখ দিন।');
+    if (!selected.length || !fromDate) {
+        alert('⚠️ ছুটি জমা দিতে অনুগ্রহ করে অন্তত একটি "ছুটির ধরন (CL/EL/SL/ML)" এবং "ছুটির শুরু (From)" তারিখ দিন।');
+        return;
+    }
+    if (selected.length > 1 && Object.keys(breakdown).length === 0) {
+        alert('⚠️ সম্মিলিত ছুটির প্রতিটি ধরনে কত দিন হবে তা লিখুন।');
         return;
     }
 
@@ -1803,9 +1883,10 @@ async function saveLeaveAppToEmployee(mode = 'Approved') {
             body: JSON.stringify({
                 emp_id: empId,
                 leave_type: leaveType,
+                breakdown: breakdown,
                 from_date: fromDate,
                 to_date: toDate,
-                days: parseInt(daysRaw, 10) || 0,
+                days: totalDays || 0,
                 reason: reason,
                 leave_address: leaveAddress,
                 reject_reason: rejectReason,
@@ -1865,7 +1946,11 @@ function updateLeaveApplicationForm() {
         if (addrIn) addrIn.value = addrParts.join(', ');
 
         if (reasonIn) reasonIn.value = (document.getElementById('leave_reason')?.value || '').trim();
-        if (typeSel) typeSel.value = '';
+        ['CL', 'SL', 'EL', 'ML'].forEach(k => {
+            const c = document.getElementById(`laChk${k}`); if (c) c.checked = false;
+            const s = document.getElementById(`laSplit${k}`); if (s) s.value = '0';
+        });
+        const sb = document.getElementById('laSplitDaysBox'); if (sb) sb.style.display = 'none';
         if (fromIn) fromIn.value = '';
         if (toIn) toIn.value = '';
         if (daysIn) daysIn.value = '';
@@ -1894,7 +1979,7 @@ function onLeaveAppDateRangeChange() {
     } else if (fromVal && !toVal && daysIn && !daysIn.value) {
         daysIn.value = '১';
     }
-    syncLeaveAppPreview();
+    onLaTypeChecksChange(true);
 }
 
 function clearLeaveAppCustomFields() {
@@ -1903,14 +1988,17 @@ function clearLeaveAppCustomFields() {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
-    const typeSel = document.getElementById('laTypeSelect');
-    if (typeSel) typeSel.value = '';
+    ['CL', 'SL', 'EL', 'ML'].forEach(k => {
+        const c = document.getElementById(`laChk${k}`); if (c) c.checked = false;
+        const s = document.getElementById(`laSplit${k}`); if (s) s.value = '0';
+    });
+    const sb = document.getElementById('laSplitDaysBox'); if (sb) sb.style.display = 'none';
     syncLeaveAppPreview();
 }
 
 function syncLeaveAppPreview() {
     const appDate = (document.getElementById('laAppDateInput')?.value || '').trim();
-    const selType = (document.getElementById('laTypeSelect')?.value || '').trim();
+    const { selected, breakdown } = getLaSelectedTypesAndBreakdown();
     const fromIso = (document.getElementById('laFromDateInput')?.value || '').trim();
     const toIso = (document.getElementById('laToDateInput')?.value || '').trim();
     const daysVal = (document.getElementById('laDaysInput')?.value || '').trim();
@@ -1926,6 +2014,12 @@ function syncLeaveAppPreview() {
         if (el) el.textContent = val;
     };
 
+    let passDaysDisp = daysVal ? toBnNum(daysVal) : '';
+    if (selected.length > 1 && Object.keys(breakdown).length > 1) {
+        const bdTxt = Object.entries(breakdown).map(([k, v]) => `${k}: ${toBnNum(v)}`).join(' + ');
+        passDaysDisp = `${passDaysDisp} (${bdTxt})`;
+    }
+
     setTxt('laDateText', appDate);
     setTxt('laFromText', fromBn);
     setTxt('laToText', toBn);
@@ -1933,7 +2027,7 @@ function syncLeaveAppPreview() {
     setTxt('laAddressText', addrVal);
     setTxt('laPassFromText', fromBn);
     setTxt('laPassToText', toBn);
-    setTxt('laPassDaysText', daysVal ? toBnNum(daysVal) : '');
+    setTxt('laPassDaysText', passDaysDisp);
     setTxt('laRejectText', rejectVal);
 
     // Optional employee info overrides (if typed in Customizer Panel)
@@ -1981,7 +2075,7 @@ function syncLeaveAppPreview() {
 
     document.querySelectorAll('#doc-leave-application .la-type-chip').forEach(chip => {
         const t = chip.getAttribute('data-la-type');
-        chip.classList.toggle('selected', Boolean(selType && t === selType));
+        chip.classList.toggle('selected', selected.includes(t));
     });
 }
 
@@ -5926,6 +6020,7 @@ function openEmpForm16ByAppId(appId, empDbId) {
     if (rec) {
         openEmpForm16FromHub(rec.emp_db_id || empDbId, {
             type: rec.leave_type,
+            breakdown: rec.breakdown || null,
             from: rec.from_date,
             to: rec.to_date,
             days: rec.days,
@@ -6241,11 +6336,20 @@ async function seedBdGarmentsHolidays() {
     }
 }
 
-function _lmTypeBadge(t) {
-    const k = String(t || 'CL').toUpperCase();
-    const cls = k === 'SL' ? 'lm-badge-sl' : (k === 'EL' ? 'lm-badge-el' : (k === 'ML' ? 'lm-badge-ml' : 'lm-badge-cl'));
+function _lmTypeBadge(t, breakdown) {
     const names = { CL: 'CL (নৈমিত্তিক)', SL: 'SL (অসুস্থতা)', EL: 'EL (অর্জিত)', ML: 'ML (মাতৃত্ব)' };
-    return `<span class="lm-badge ${cls}">${names[k] || k}</span>`;
+    const clsMap = { CL: 'lm-badge-cl', SL: 'lm-badge-sl', EL: 'lm-badge-el', ML: 'lm-badge-ml' };
+    if (breakdown && typeof breakdown === 'object' && Object.keys(breakdown).length > 1) {
+        return Object.entries(breakdown).filter(([, v]) => Number(v) > 0).map(([k, v]) => {
+            const ku = String(k).toUpperCase();
+            return `<span class="lm-badge ${clsMap[ku] || 'lm-badge-cl'}" style="margin:1px 2px;">${ku}: ${toBnNum(v)} দিন</span>`;
+        }).join(' ');
+    }
+    const raw = String(t || 'CL').toUpperCase();
+    if (raw.includes('+')) {
+        return raw.split('+').map(k => `<span class="lm-badge ${clsMap[k] || 'lm-badge-cl'}" style="margin:1px 2px;">${k}</span>`).join(' ');
+    }
+    return `<span class="lm-badge ${clsMap[raw] || 'lm-badge-cl'}">${names[raw] || raw}</span>`;
 }
 
 function _lmStatusBadge(st) {
@@ -6296,7 +6400,7 @@ function renderLmTodayTable() {
                             </div>
                         </td>
                         <td>${w.section_en || '-'}</td>
-                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td>${_lmTypeBadge(w.leave_type, w.breakdown)}</td>
                         <td style="font-weight:700; color:#0f172a;">${w.date_range_bn}</td>
                         <td><strong>${toBnNum(w.days)} দিন</strong></td>
                         <td style="color:#15803d; font-weight:700;">${w.return_date_bn || '-'}</td>
@@ -6345,7 +6449,7 @@ function renderLmPendingTable() {
                                 <strong style="color:#0f172a;">${w.name_bn || w.name_en}</strong>
                                 <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.section_en || ''}</div>
                             </td>
-                            <td>${_lmTypeBadge(w.leave_type)}</td>
+                            <td>${_lmTypeBadge(w.leave_type, w.breakdown)}</td>
                             <td><strong>${w.date_range_bn}</strong><div style="font-size:11px; color:#475569;">মোট ${toBnNum(w.days)} দিন</div></td>
                             <td>
                                 <span style="font-size:11.5px; color:#1e3a8a; font-weight:700;">
@@ -6393,7 +6497,7 @@ function renderLmUpcomingTable() {
                     <tr>
                         <td style="text-align:left;"><strong>${w.name_bn || w.name_en}</strong> <span style="font-size:11px; color:#64748b;">(ID: ${w.emp_id_en})</span></td>
                         <td>${w.section_en || '-'}</td>
-                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td>${_lmTypeBadge(w.leave_type, w.breakdown)}</td>
                         <td style="font-weight:700;">${w.date_range_bn}</td>
                         <td><strong>${toBnNum(w.days)} দিন</strong></td>
                         <td style="text-align:left;">${w.reason || '-'}</td>
@@ -6418,7 +6522,7 @@ function renderLmHistoryTable() {
 
     const filtered = (_lmData.applications || []).filter(w => {
         if (stF !== 'all' && w.status !== stF) return false;
-        if (tyF !== 'all' && w.leave_type !== tyF) return false;
+        if (tyF !== 'all' && !String(w.leave_type || '').toUpperCase().split('+').includes(tyF.toUpperCase())) return false;
         if (moF && !(String(w.from_date || '').startsWith(moF) || String(w.to_date || '').startsWith(moF))) return false;
         if (q) {
             const hay = `${w.emp_id_en} ${w.name_bn} ${w.name_en} ${w.section_en} ${w.reason}`.toLowerCase();
@@ -6451,7 +6555,7 @@ function renderLmHistoryTable() {
                             <strong>${w.name_bn || w.name_en}</strong>
                             <div style="font-size:11px; color:#64748b;">ID: ${w.emp_id_en} • ${w.section_en || ''}</div>
                         </td>
-                        <td>${_lmTypeBadge(w.leave_type)}</td>
+                        <td>${_lmTypeBadge(w.leave_type, w.breakdown)}</td>
                         <td><strong>${w.date_range_bn}</strong> (${toBnNum(w.days)} দিন)</td>
                         <td style="text-align:left; max-width:210px;">${w.reason || '-'}${w.reject_reason ? `<div style="font-size:10.5px; color:#b91c1c;">মন্তব্য: ${w.reject_reason}</div>` : ''}</td>
                         <td>${_lmStatusBadge(w.status)}</td>
@@ -6496,6 +6600,82 @@ async function onLmEmployeeChange() {
     } catch (e) {}
 }
 
+function getLmSelectedTypesAndBreakdown() {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`lmChk${k}`)?.checked);
+    const totalDays = parseInt(document.getElementById('lmDays')?.value || '0', 10) || 1;
+    const breakdown = {};
+    if (selected.length === 1) {
+        breakdown[selected[0]] = totalDays;
+    } else if (selected.length > 1) {
+        selected.forEach(k => {
+            const v = parseInt(document.getElementById(`lmSplit${k}`)?.value || '0', 10) || 0;
+            if (v > 0) breakdown[k] = v;
+        });
+    }
+    const canonType = selected.join('+');
+    const sumDays = selected.length > 1 ? Object.values(breakdown).reduce((a, b) => a + b, 0) : totalDays;
+    return { selected, leaveType: canonType, breakdown, totalDays: sumDays };
+}
+
+function onLmTypeChecksChange(autoDistribute = true) {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`lmChk${k}`)?.checked);
+    const row = document.getElementById('lmSplitDaysRow');
+    if (row) row.style.display = selected.length > 1 ? 'block' : 'none';
+    order.forEach(k => {
+        const w = document.getElementById(`lmSplitWrap${k}`);
+        if (w) w.style.display = (selected.length > 1 && selected.includes(k)) ? 'inline-flex' : 'none';
+    });
+    if (selected.length > 1 && autoDistribute) {
+        const tot = Math.max(selected.length, parseInt(document.getElementById('lmDays')?.value || '0', 10) || selected.length);
+        let remaining = tot;
+        selected.forEach((k, idx) => {
+            const inp = document.getElementById(`lmSplit${k}`);
+            if (!inp) return;
+            if (idx === selected.length - 1) {
+                inp.value = Math.max(1, remaining);
+            } else {
+                let share = Math.max(1, Math.floor(tot / selected.length));
+                if (k === 'CL' && _lmSelectedEmpEnt && _lmSelectedEmpEnt.cl_balance > 0 && _lmSelectedEmpEnt.cl_balance < tot) {
+                    share = Math.min(Math.floor(_lmSelectedEmpEnt.cl_balance), tot - (selected.length - 1 - idx));
+                    share = Math.max(1, share);
+                }
+                inp.value = share;
+                remaining -= share;
+            }
+        });
+        _updateLmSplitSumBadge();
+    }
+    _checkLmBalanceWarning();
+}
+
+function _updateLmSplitSumBadge() {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`lmChk${k}`)?.checked);
+    const sum = selected.reduce((acc, k) => acc + (parseInt(document.getElementById(`lmSplit${k}`)?.value || '0', 10) || 0), 0);
+    const badge = document.getElementById('lmSplitSumBadge');
+    if (badge) badge.innerText = `মোট: ${toBnNum(sum)} দিন`;
+    return sum;
+}
+
+function onLmSplitInputChange() {
+    const sum = _updateLmSplitSumBadge();
+    const dEl = document.getElementById('lmDays');
+    if (dEl && sum > 0) dEl.value = sum;
+    _checkLmBalanceWarning();
+}
+
+function onLmTotalDaysInput() {
+    const order = ['CL', 'SL', 'EL', 'ML'];
+    const selected = order.filter(k => document.getElementById(`lmChk${k}`)?.checked);
+    if (selected.length > 1) {
+        onLmTypeChecksChange(true);
+    } else {
+        _checkLmBalanceWarning();
+    }
+}
+
 function onLmDateChange() {
     const f = document.getElementById('lmFromDate')?.value || '';
     const tEl = document.getElementById('lmToDate');
@@ -6509,37 +6689,45 @@ function onLmDateChange() {
         const diff = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
         if (diff > 0) dEl.value = diff;
     }
-    _checkLmBalanceWarning();
+    onLmTypeChecksChange(true);
 }
 
 function _checkLmBalanceWarning() {
     const warnEl = document.getElementById('lmBalWarning');
     if (!warnEl) return;
     if (!_lmSelectedEmpEnt) { warnEl.innerText = ''; return; }
-    const lt = document.getElementById('lmTypeSelect')?.value || 'CL';
-    const reqDays = parseInt(document.getElementById('lmDays')?.value || '0', 10) || 0;
-    let rem = null;
-    if (lt === 'CL') rem = _lmSelectedEmpEnt.cl_balance;
-    else if (lt === 'SL') rem = _lmSelectedEmpEnt.sl_balance;
-    else if (lt === 'EL') rem = _lmSelectedEmpEnt.el_balance;
-    if (rem !== null && reqDays > rem) {
-        warnEl.innerText = `⚠️ সতর্কতা: ${lt} ব্যালেন্স আছে ${toBnNum(rem)} দিন, আবেদন ${toBnNum(reqDays)} দিন!`;
-    } else {
-        warnEl.innerText = '';
-    }
+    const { breakdown } = getLmSelectedTypesAndBreakdown();
+    const warns = [];
+    Object.entries(breakdown).forEach(([lt, reqDays]) => {
+        let rem = null;
+        if (lt === 'CL') rem = _lmSelectedEmpEnt.cl_balance;
+        else if (lt === 'SL') rem = _lmSelectedEmpEnt.sl_balance;
+        else if (lt === 'EL') rem = _lmSelectedEmpEnt.el_balance;
+        if (rem !== null && reqDays > rem) {
+            warns.push(`${lt} ব্যালেন্স ${toBnNum(rem)} দিন (আবেদন ${toBnNum(reqDays)} দিন)`);
+        }
+    });
+    warnEl.innerText = warns.length ? `⚠️ সতর্কতা: ${warns.join(' | ')}!` : '';
 }
 
 async function submitLeaveHubApplication(mode = 'Approved') {
     const empId = (document.getElementById('lmEmpSelect')?.value || '').trim();
-    const leaveType = (document.getElementById('lmTypeSelect')?.value || 'CL').trim();
+    const { selected, leaveType, breakdown, totalDays } = getLmSelectedTypesAndBreakdown();
     const fromDate = (document.getElementById('lmFromDate')?.value || '').trim();
     const toDate = (document.getElementById('lmToDate')?.value || fromDate).trim();
-    const days = parseInt(document.getElementById('lmDays')?.value || '0', 10) || 0;
     const reason = (document.getElementById('lmReason')?.value || '').trim();
     const leaveAddress = (document.getElementById('lmAddress')?.value || '').trim();
 
     if (!empId) {
         alert('⚠️ অনুগ্রহ করে কর্মী নির্বাচন করুন।');
+        return;
+    }
+    if (!selected.length) {
+        alert('⚠️ অনুগ্রহ করে অন্তত একটি ছুটির ধরন (যেমন CL বা EL বা দুটোই) নির্বাচন করুন।');
+        return;
+    }
+    if (selected.length > 1 && Object.keys(breakdown).length === 0) {
+        alert('⚠️ সম্মিলিত ছুটির প্রতিটি ধরনে কত দিন কাটবে তা লিখুন।');
         return;
     }
     if (!fromDate) {
@@ -6554,9 +6742,10 @@ async function submitLeaveHubApplication(mode = 'Approved') {
             body: JSON.stringify({
                 emp_id: empId,
                 leave_type: leaveType,
+                breakdown: breakdown,
                 from_date: fromDate,
                 to_date: toDate,
-                days: days,
+                days: totalDays || 1,
                 reason: reason,
                 leave_address: leaveAddress,
                 status: mode,
@@ -6663,13 +6852,19 @@ async function openEmpForm16FromHub(empDbId, prefill) {
     if (prefill) {
         setTimeout(() => {
             const setV = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
-            setV('laTypeSelect', prefill.type || '');
+            const types = String(prefill.type || '').toUpperCase().split('+').filter(Boolean);
+            ['CL', 'SL', 'EL', 'ML'].forEach(k => {
+                const c = document.getElementById(`laChk${k}`);
+                if (c) c.checked = types.includes(k);
+                const s = document.getElementById(`laSplit${k}`);
+                if (s) s.value = (prefill.breakdown && prefill.breakdown[k]) ? prefill.breakdown[k] : (types.length === 1 && types[0] === k ? (prefill.days || 1) : 0);
+            });
             setV('laFromDateInput', prefill.from || '');
             setV('laToDateInput', prefill.to || prefill.from || '');
             setV('laDaysInput', prefill.days ? toBnNum(prefill.days) : '');
             setV('laReasonInput', prefill.reason || '');
             if (prefill.address) setV('laAddressInput', prefill.address);
-            if (typeof syncLeaveAppPreview === 'function') syncLeaveAppPreview();
+            if (typeof onLaTypeChecksChange === 'function') onLaTypeChecksChange(!(prefill.breakdown && Object.keys(prefill.breakdown).length > 1));
         }, 140);
     }
 }
@@ -6682,11 +6877,13 @@ async function openSelectedEmpForm16FromHub() {
         alert('⚠️ আগে একজন কর্মী নির্বাচন করুন।');
         return;
     }
+    const { leaveType, breakdown, totalDays } = getLmSelectedTypesAndBreakdown();
     await openEmpForm16FromHub(dbId, {
-        type: document.getElementById('lmTypeSelect')?.value || 'CL',
+        type: leaveType || 'CL',
+        breakdown: breakdown,
         from: document.getElementById('lmFromDate')?.value || '',
         to: document.getElementById('lmToDate')?.value || '',
-        days: document.getElementById('lmDays')?.value || '1',
+        days: totalDays || document.getElementById('lmDays')?.value || '1',
         reason: document.getElementById('lmReason')?.value || '',
         address: document.getElementById('lmAddress')?.value || ''
     });

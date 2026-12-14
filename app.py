@@ -4825,8 +4825,9 @@ def _build_dashboard_summary():
                         app_info = approved_apps_today.get(card)
                         ltype_cur = (app_info['leave_type'] if app_info else ld.get(today_d, 'CL')) or 'CL'
                         ltype_cur = str(ltype_cur).upper()
-                        if ltype_cur in today_leave_by_type:
-                            today_leave_by_type[ltype_cur] += 1
+                        for pt in ltype_cur.split('+'):
+                            if pt in today_leave_by_type:
+                                today_leave_by_type[pt] += 1
                         f_iso = app_info['from_date'] if app_info else today_str
                         t_iso = app_info['to_date'] if app_info else today_str
                         ret_d = (_parse_any_date(t_iso) or today_d) + timedelta(days=1)
@@ -4858,8 +4859,9 @@ def _build_dashboard_summary():
                     today_leave += 1
                     app_info = approved_apps_today[card]
                     ltype_cur = str(app_info.get('leave_type') or 'CL').upper()
-                    if ltype_cur in today_leave_by_type:
-                        today_leave_by_type[ltype_cur] += 1
+                    for pt in ltype_cur.split('+'):
+                        if pt in today_leave_by_type:
+                            today_leave_by_type[pt] += 1
                     f_iso = app_info.get('from_date') or today_str
                     t_iso = app_info.get('to_date') or f_iso
                     ret_d = (_parse_any_date(t_iso) or today_d) + timedelta(days=1)
@@ -5205,7 +5207,7 @@ def api_leave_form_save_to_employee():
     except Exception:
         days_num = 0
 
-    if not emp_id or not leave_type or not from_date:
+    if not emp_id or (not leave_type and not data.get('breakdown')) or not from_date:
         return jsonify({'success': False, 'message': 'অনুগ্রহ করে কর্মী, ছুটির ধরন (CL/SL/EL/ML) এবং শুরুর তারিখ নির্বাচন করুন।'}), 400
 
     res_payload, code = _create_leave_application_core(
@@ -5214,6 +5216,7 @@ def api_leave_form_save_to_employee():
         from_date=from_date,
         to_date=to_date,
         days_num=days_num,
+        breakdown=data.get('breakdown'),
         reason=reason,
         leave_address=leave_address,
         status=req_status,
@@ -5295,7 +5298,16 @@ def _extract_leave_entries_by_year(leave_records_raw, legacy_cl=0, legacy_sl=0, 
                     yr = dt.year if dt else (default_year or bd_now().year)
                     if yr not in by_year:
                         by_year[yr] = {'CL': 0.0, 'SL': 0.0, 'EL': 0.0, 'ML': 0.0}
-                    if ltype in by_year[yr]:
+                    bd = item.get('breakdown')
+                    if isinstance(bd, dict) and bd:
+                        for bk, bv in bd.items():
+                            bku = str(bk).strip().upper()
+                            if bku in by_year[yr]:
+                                try:
+                                    by_year[yr][bku] += float(to_en_digits(str(bv or 0)))
+                                except Exception:
+                                    pass
+                    elif ltype in by_year[yr]:
                         by_year[yr][ltype] += days
                     parsed_entries.append({
                         'year': yr,
@@ -5630,6 +5642,57 @@ def _format_leave_date_range_bn(from_iso, to_iso):
         return _iso_to_bn_date(from_iso)
     return f"{_iso_to_bn_date(from_iso)} - {_iso_to_bn_date(to_iso)}"
 
+def _normalize_leave_breakdown(leave_type_raw, days_num=0, breakdown_raw=None):
+    """
+    Normalize single or combined leave types (e.g. CL + EL together) into:
+    (canonical_type_str, clean_breakdown_dict, total_days)
+    Example: {'CL': 2, 'EL': 3} -> ('CL+EL', {'CL': 2, 'EL': 3}, 5)
+    """
+    order = ['CL', 'SL', 'EL', 'ML']
+    bd_clean = {}
+    if isinstance(breakdown_raw, str) and breakdown_raw.strip():
+        try:
+            breakdown_raw = json.loads(breakdown_raw)
+        except Exception:
+            breakdown_raw = None
+    if isinstance(breakdown_raw, dict):
+        for k in order:
+            v = _safe_int_bn(breakdown_raw.get(k) or breakdown_raw.get(k.lower()), 0)
+            if v > 0:
+                bd_clean[k] = v
+
+    if bd_clean:
+        canon_type = '+'.join([k for k in order if k in bd_clean])
+        tot = sum(bd_clean.values())
+        return canon_type, bd_clean, tot
+
+    # Fallback: parse leave_type_raw like 'CL', 'CL+EL', 'CL,EL'
+    raw_tokens = [t.strip().upper() for t in re.split(r'[+,/&\s]+', str(leave_type_raw or '')) if t.strip()]
+    valid_tokens = [k for k in order if k in raw_tokens]
+    if not valid_tokens:
+        valid_tokens = ['CL']
+    tot = max(1, _safe_int_bn(days_num, 1))
+    if len(valid_tokens) == 1:
+        bd_clean = {valid_tokens[0]: tot}
+    else:
+        # Even split fallback if no explicit breakdown numbers provided
+        base = tot // len(valid_tokens)
+        rem = tot % len(valid_tokens)
+        for idx, k in enumerate(valid_tokens):
+            d_part = base + (1 if idx < rem else 0)
+            if d_part > 0:
+                bd_clean[k] = d_part
+        if not bd_clean:
+            bd_clean = {valid_tokens[0]: tot}
+    canon_type = '+'.join([k for k in order if k in bd_clean])
+    return canon_type, bd_clean, sum(bd_clean.values())
+
+def _format_breakdown_bn(breakdown_dict):
+    if not isinstance(breakdown_dict, dict) or not breakdown_dict:
+        return ''
+    parts = [f"{k}: {_to_bn_digits(v)} দিন" for k, v in breakdown_dict.items() if v]
+    return ' + '.join(parts)
+
 def _ensure_leave_applications_table(conn):
     conn.execute("""
         CREATE TABLE IF NOT EXISTS leave_applications (
@@ -5641,6 +5704,7 @@ def _ensure_leave_applications_table(conn):
             section_en TEXT,
             designation_bn TEXT,
             leave_type TEXT NOT NULL,
+            breakdown_json TEXT DEFAULT '',
             from_date TEXT NOT NULL,
             to_date TEXT NOT NULL,
             days INTEGER NOT NULL,
@@ -5654,6 +5718,12 @@ def _ensure_leave_applications_table(conn):
             decided_at TEXT
         )
     """)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(leave_applications)").fetchall()]
+    if 'breakdown_json' not in cols:
+        try:
+            conn.execute("ALTER TABLE leave_applications ADD COLUMN breakdown_json TEXT DEFAULT ''")
+        except Exception:
+            pass
 
 def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
     """
@@ -5671,10 +5741,12 @@ def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
             recs = []
 
     app_id = app_dict.get('id')
-    ltype = str(app_dict.get('leave_type') or 'CL').strip().upper()
+    ltype_raw = str(app_dict.get('leave_type') or 'CL').strip().upper()
     from_iso = str(app_dict.get('from_date') or '').strip()
     to_iso = str(app_dict.get('to_date') or from_iso).strip()
-    days_num = max(1, _safe_int_bn(app_dict.get('days'), 1))
+    days_raw = max(1, _safe_int_bn(app_dict.get('days'), 1))
+    bd_raw = app_dict.get('breakdown') if 'breakdown' in app_dict else app_dict.get('breakdown_json')
+    ltype, bd_clean, days_num = _normalize_leave_breakdown(ltype_raw, days_raw, bd_raw)
     reason = str(app_dict.get('reason') or '').strip() or 'ছুটি মঞ্জুর'
     approver = str(app_dict.get('approver') or 'ম্যানেজার (এইচ.আর)').strip()
     date_bn = _format_leave_date_range_bn(from_iso, to_iso)
@@ -5692,6 +5764,7 @@ def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
             'id': f"la_{app_id}" if app_id is not None else int(datetime.now().timestamp() * 1000),
             'app_id': app_id,
             'type': ltype,
+            'breakdown': bd_clean,
             'days': days_num,
             'startIso': from_iso,
             'endIso': to_iso,
@@ -5716,7 +5789,7 @@ def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
     # Sort entries chronologically by startIso
     recs.sort(key=lambda r: str(r.get('startIso') or r.get('start') or ''))
 
-    # Recalculate current-year CL/SL/EL taken cleanly from leave_records
+    # Recalculate current-year CL/SL/EL taken cleanly from leave_records (supports combined CL+EL breakdown!)
     cur_yr = bd_now().year
     cl_t = 0
     sl_t = 0
@@ -5727,7 +5800,12 @@ def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
         sdt = _parse_any_date(r.get('startIso') or r.get('start') or r.get('dateBn') or '')
         if sdt and sdt.year != cur_yr:
             continue
-        if rt == 'CL':
+        rbd = r.get('breakdown')
+        if isinstance(rbd, dict) and rbd:
+            cl_t += _safe_int_bn(rbd.get('CL'), 0)
+            sl_t += _safe_int_bn(rbd.get('SL'), 0)
+            el_t += _safe_int_bn(rbd.get('EL'), 0)
+        elif rt == 'CL':
             cl_t += rd
         elif rt == 'SL':
             sl_t += rd
@@ -5754,7 +5832,8 @@ def _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add'):
 
 def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_num=0,
                                    reason='', leave_address='', status='Approved',
-                                   approver='ম্যানেজার (এইচ.আর)', reject_reason='', source='leave_hub'):
+                                   approver='ম্যানেজার (এইচ.আর)', reject_reason='', source='leave_hub',
+                                   breakdown=None):
     d1 = _parse_any_date(from_date)
     d2 = _parse_any_date(to_date or from_date)
     if not d1:
@@ -5765,6 +5844,9 @@ def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_
     to_iso = d2.strftime('%Y-%m-%d')
     if days_num <= 0:
         days_num = max(1, (d2 - d1).days + 1)
+
+    leave_type, bd_clean, days_num = _normalize_leave_breakdown(leave_type, days_num, breakdown)
+    bd_json = json.dumps(bd_clean, ensure_ascii=False)
 
     conn = get_db()
     _ensure_leave_applications_table(conn)
@@ -5795,22 +5877,22 @@ def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_
         app_id = existing['id']
         conn.execute("""
             UPDATE leave_applications
-            SET days = ?, reason = ?, leave_address = ?, status = ?, approver = ?,
+            SET days = ?, breakdown_json = ?, reason = ?, leave_address = ?, status = ?, approver = ?,
                 reject_reason = ?, decided_at = COALESCE(?, decided_at)
             WHERE id = ?
-        """, (days_num, reason, leave_address, status, approver, reject_reason, decided_at, app_id))
+        """, (days_num, bd_json, reason, leave_address, status, approver, reject_reason, decided_at, app_id))
     else:
         cur = conn.execute("""
             INSERT INTO leave_applications (
                 emp_db_id, emp_id_en, emp_name_bn, emp_name_en, section_en, designation_bn,
-                leave_type, from_date, to_date, days, reason, leave_address,
+                leave_type, breakdown_json, from_date, to_date, days, reason, leave_address,
                 status, approver, reject_reason, source, created_at, decided_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             emp_row['id'], emp_row['emp_id_en'], emp_row['name_bn'], emp_row['name_en'],
             emp_row['section_en'] or emp_row['section_bn'] or '',
             emp_row['designation_bn'] or emp_row['designation_en'] or '',
-            leave_type, from_iso, to_iso, days_num, reason, leave_address,
+            leave_type, bd_json, from_iso, to_iso, days_num, reason, leave_address,
             status, approver, reject_reason, source, now_str, decided_at
         ))
         app_id = cur.lastrowid
@@ -5818,6 +5900,7 @@ def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_
     app_dict = {
         'id': app_id,
         'leave_type': leave_type,
+        'breakdown': bd_clean,
         'from_date': from_iso,
         'to_date': to_iso,
         'days': days_num,
@@ -5857,15 +5940,18 @@ def _create_leave_application_core(emp_id, leave_type, from_date, to_date, days_
     conn.close()
 
     emp_name = emp_row['name_bn'] or emp_row['name_en'] or emp_id
+    bd_disp = _format_breakdown_bn(bd_clean) if len(bd_clean) > 1 else f"{leave_type} ({_to_bn_digits(days_num)} দিন)"
     if status == 'Approved':
-        msg = f'✅ {emp_name}-এর {days_num} দিনের {leave_type} ছুটি ({_format_leave_date_range_bn(from_iso, to_iso)}) অনুমোদিত হয়ে অটোমেটিক ছুটি রেজিস্টার (ফর্ম ০৮), হাজিরা ও ড্যাশবোর্ডে যোগ হয়েছে!'
+        msg = f'✅ {emp_name}-এর {bd_disp} ছুটি ({_format_leave_date_range_bn(from_iso, to_iso)}) অনুমোদিত হয়ে অটোমেটিক ছুটি রেজিস্টার (ফর্ম ০৮), হাজিরা ও ড্যাশবোর্ডে যোগ হয়েছে!'
     else:
-        msg = f'⏳ {emp_name}-এর {days_num} দিনের {leave_type} ছুটির আবেদন ({_format_leave_date_range_bn(from_iso, to_iso)}) পেন্ডিং তালিকায় জমা হয়েছে। লিভ ম্যানেজমেন্ট থেকে অনুমোদন করলেই রেজিস্টারে যোগ হবে।'
+        msg = f'⏳ {emp_name}-এর {bd_disp} ছুটির আবেদন ({_format_leave_date_range_bn(from_iso, to_iso)}) পেন্ডিং তালিকায় জমা হয়েছে। লিভ ম্যানেজমেন্ট থেকে অনুমোদন করলেই রেজিস্টারে যোগ হবে।'
 
     return {
         'success': True,
         'app_id': app_id,
         'status': status,
+        'leave_type': leave_type,
+        'breakdown': bd_clean,
         'emp_db_id': emp_row['id'],
         'emp_id_en': emp_row['emp_id_en'],
         'leave_records': recs,
@@ -5938,6 +6024,8 @@ def api_leave_management_summary():
                 rd += timedelta(days=1)
             ret_iso = rd.strftime('%Y-%m-%d')
 
+        bd_json_raw = r['breakdown_json'] if 'breakdown_json' in r.keys() else ''
+        ltype_canon, bd_obj, _ = _normalize_leave_breakdown(r['leave_type'], int(r['days'] or 1), bd_json_raw)
         item = {
             'id': r['id'],
             'emp_db_id': er['id'] if er else r['emp_db_id'],
@@ -5946,7 +6034,8 @@ def api_leave_management_summary():
             'name_en': (er['name_en'] if er else r['emp_name_en']) or '',
             'section_en': (er['section_en'] if er else r['section_en']) or '',
             'designation_bn': (er['designation_bn'] if er else r['designation_bn']) or '',
-            'leave_type': str(r['leave_type'] or 'CL').upper(),
+            'leave_type': ltype_canon,
+            'breakdown': bd_obj,
             'from_date': r['from_date'],
             'to_date': r['to_date'] or r['from_date'],
             'date_range_bn': _format_leave_date_range_bn(r['from_date'], r['to_date'] or r['from_date']),
@@ -5971,8 +6060,9 @@ def api_leave_management_summary():
                 if card not in on_leave_seen:
                     on_leave_seen.add(card)
                     on_leave_today.append(item)
-                    if item['leave_type'] in on_leave_by_type:
-                        on_leave_by_type[item['leave_type']] += 1
+                    for bk in bd_obj.keys():
+                        if bk in on_leave_by_type:
+                            on_leave_by_type[bk] += 1
             elif fd and fd > ref_d:
                 upcoming_list.append(item)
         elif st == 'Pending':
@@ -5996,7 +6086,7 @@ def api_leave_management_summary():
         ok = True
         if status_filter != 'all' and st.lower() != status_filter.lower():
             ok = False
-        if type_filter != 'ALL' and item['leave_type'] != type_filter:
+        if type_filter != 'ALL' and type_filter not in item['leave_type'].split('+'):
             ok = False
         if month_filter and not (item['from_date'].startswith(month_filter) or item['to_date'].startswith(month_filter)):
             ok = False
@@ -6092,7 +6182,7 @@ def api_leave_management_create():
         req_status = 'Approved'
     days_num = _safe_int_bn(data.get('days'), 0)
 
-    if not emp_id or not leave_type or not from_date:
+    if not emp_id or (not leave_type and not data.get('breakdown')) or not from_date:
         return jsonify({'success': False, 'message': 'কর্মী, ছুটির ধরন এবং শুরুর তারিখ অবশ্যই দিতে হবে।'}), 400
 
     payload, code = _create_leave_application_core(
@@ -6101,6 +6191,7 @@ def api_leave_management_create():
         from_date=from_date,
         to_date=to_date,
         days_num=days_num,
+        breakdown=data.get('breakdown'),
         reason=reason,
         leave_address=leave_address,
         status=req_status,
