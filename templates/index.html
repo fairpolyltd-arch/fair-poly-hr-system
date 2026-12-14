@@ -301,14 +301,14 @@
                             <div class="dash-kpi-meta" id="dashKpiOtMeta">মোট ওটি টাকা ও গত মাস →</div>
                         </div>
 
-                        <!-- Card 6: Payroll Snapshot -->
-                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #0f766e;" onclick="switchMainModule('salary')">
+                        <!-- Card 6: Live MTD Payroll Snapshot (Up to Today) -->
+                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #0f766e;" onclick="dashGoLiveMtdSalary()">
                             <div class="dash-kpi-top">
-                                <span class="dash-kpi-label" id="dashKpiPayTitle">সর্বশেষ স্যালারি ও পেরোল</span>
+                                <span class="dash-kpi-label" id="dashKpiPayTitle">চলতি মাসের লাইভ বেতন (আজ পর্যন্ত)</span>
                                 <span class="dash-kpi-icon" style="background:#f0fdfa; color:#0f766e;">💰</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiPayNet" style="color:#0f766e;">...</div>
-                            <div class="dash-kpi-meta" id="dashKpiPayMeta">স্যালারি ও ওটি শিট খুলুন →</div>
+                            <div class="dash-kpi-meta" id="dashKpiPayMeta">আজ পর্যন্ত অর্জিত বেতন ও ওটি দেখুন →</div>
                         </div>
 
                         <!-- Card 7: HR Alerts & Compliance -->
@@ -3146,7 +3146,7 @@
                     </div>
                 </div>
 
-                <!-- SALARY vs OT vs SUMMARY SHEET SUB-TAB SWITCHER -->
+                <!-- SALARY vs OT vs SUMMARY vs LIVE MTD SHEET SUB-TAB SWITCHER -->
                 <div class="no-print" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:14px; border-bottom:2px solid #e2e8f0; padding-bottom:12px;">
                     <button type="button" class="btn" id="btnPaySubSalary" onclick="switchPayrollSubTab('salary')" style="background:#1d4ed8; color:white; font-weight:bold; padding:9px 22px; border-radius:6px; border:none; cursor:pointer; font-size:13.5px;">
                         💵 স্যালারি শিট (Salary Sheet)
@@ -3156,6 +3156,9 @@
                     </button>
                     <button type="button" class="btn btn-secondary" id="btnPaySubSummary" onclick="switchPayrollSubTab('summary')" style="background:#f1f5f9; color:#1e293b; font-weight:bold; padding:9px 22px; border-radius:6px; border:1px solid #cbd5e1; cursor:pointer; font-size:13.5px;">
                         📋 ফাইনাল সামারি শিট (Final Summary)
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="btnPaySubLiveMtd" onclick="switchPayrollSubTab('live_mtd')" style="background:#f0fdfa; color:#0f766e; font-weight:bold; padding:9px 22px; border-radius:6px; border:1.5px solid #14b8a6; cursor:pointer; font-size:13.5px;">
+                        ⚡ আজ পর্যন্ত লাইভ বেতন (Month-to-Date)
                     </button>
                 </div>
 
@@ -3378,6 +3381,193 @@
 
                     <!-- SIGNATURE BLOCK FOR FINAL SUMMARY SHEET -->
                     <div class="salary-sheet-signatures" style="margin-top:45px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Prepared By</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Checked By (HR)</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Accounts Manager</span>
+                        </div>
+                        <div>
+                            <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
+                            <span>Managing Director</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LIVE MONTH-TO-DATE (MTD) EARNED SALARY VIEW (READ-ONLY FROM LIVE ATTENDANCE/OT) -->
+                <div class="salary-sheet-paper" id="liveMtdPrintArea" style="display:none;">
+                    <!-- Controls (No-Print) -->
+                    <div class="no-print" style="background:linear-gradient(135deg, #f0fdfa 0%, #ecfdf5 100%); border:1.5px solid #5eead4; border-radius:10px; padding:16px 18px; margin-bottom:16px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                            <div>
+                                <h3 style="margin:0; font-size:16px; color:#0f766e;">⚡ চলতি মাসের আজ পর্যন্ত লাইভ অর্জিত বেতন (Month-to-Date Salary)</h3>
+                                <p style="margin:3px 0 0 0; font-size:12px; color:#334155;">
+                                    বায়োমেট্রিক পাঞ্চ, ম্যানুয়াল হাজিরা, অনুমোদিত ছুটি ও হলিডে ক্যালেন্ডার থেকে সরাসরি লাইভ হিসাব — এটি আপনার বাহির থেকে আপলোড করা বা সেভ করা মাসিক স্যালারি শিটে কোনো পরিবর্তন করে না।
+                                </p>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                <button type="button" class="btn btn-primary" onclick="loadLiveMtdSalary()" style="background:#0f766e; border:none; padding:8px 14px; font-size:12.5px; font-weight:700; cursor:pointer;">🔄 লাইভ রিফ্রেশ</button>
+                                <button type="button" class="btn btn-secondary" onclick="exportLiveMtdToExcel()" style="background:#15803d; color:white; border:none; padding:8px 14px; font-size:12.5px; font-weight:700; cursor:pointer;">📥 এক্সেল (.xlsx)</button>
+                                <button type="button" class="btn btn-secondary" onclick="printSalarySheetOnly()" style="background:#1e40af; color:white; border:none; padding:8px 14px; font-size:12.5px; font-weight:700; cursor:pointer;">🖨️ প্রিন্ট</button>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
+                            <div style="width:185px;">
+                                <label style="display:block; font-size:12px; font-weight:700; color:#115e59; margin-bottom:4px;">📅 কোন তারিখ পর্যন্ত:</label>
+                                <input type="date" id="liveMtdDateInput" onchange="loadLiveMtdSalary()" style="width:100%; padding:7px 10px; border:1.5px solid #14b8a6; border-radius:6px; font-weight:600; background:white; color:#0f172a;">
+                            </div>
+                            <div style="width:270px;">
+                                <label style="display:block; font-size:12px; font-weight:700; color:#115e59; margin-bottom:4px;">📐 হিসাবের পদ্ধতি:</label>
+                                <select id="liveMtdFormulaSelect" onchange="loadLiveMtdSalary()" style="width:100%; padding:8px 10px; border:1px solid #99f6e4; border-radius:6px; font-weight:600; background:white; color:#0f172a;">
+                                    <option value="bla_prorata" selected>শ্রম আইন ২০০৬ (আনুপাতিক গ্রস − বেসিক কর্তন)</option>
+                                    <option value="payable_days_gross">পে-এবল দিন অনুযায়ী (গ্রস ÷ মাসের দিন × পে-এবল দিন)</option>
+                                </select>
+                            </div>
+                            <div style="width:175px;">
+                                <label style="display:block; font-size:12px; font-weight:700; color:#115e59; margin-bottom:4px;">🏭 সেকশন ফিল্টার:</label>
+                                <select id="liveMtdSectionFilter" onchange="renderLiveMtdTables()" style="width:100%; padding:8px 10px; border:1px solid #99f6e4; border-radius:6px; font-weight:600; background:white; color:#0f172a;">
+                                    <option value="">সকল সেকশন (All)</option>
+                                </select>
+                            </div>
+                            <div style="flex:1; min-width:220px;">
+                                <label style="display:block; font-size:12px; font-weight:700; color:#115e59; margin-bottom:4px;">🔍 কর্মী খুঁজুন:</label>
+                                <input type="text" id="liveMtdSearchInput" oninput="renderLiveMtdTables()" placeholder="কার্ড নং, নাম বা পদবী লিখুন..." style="width:100%; padding:8px 12px; border:1px solid #99f6e4; border-radius:6px; background:white; font-size:13px;">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- MTD Summary KPI Cards -->
+                    <div class="no-print" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:12px; margin-bottom:16px;">
+                        <div style="background:#f0f9ff; padding:13px; border-radius:8px; border-left:4px solid #0284c7;">
+                            <div style="font-size:11.5px; color:#475569; font-weight:600;">📅 হিসাবের সময়কাল</div>
+                            <div id="mtdStatPeriod" style="font-size:16px; font-weight:800; color:#0369a1; margin-top:3px;">লোড হচ্ছে...</div>
+                            <div id="mtdStatPeriodSub" style="font-size:11px; color:#64748b; margin-top:2px;">...</div>
+                        </div>
+                        <div style="background:#f8fafc; padding:13px; border-radius:8px; border-left:4px solid #64748b;">
+                            <div style="font-size:11.5px; color:#475569; font-weight:600;">💼 আজ পর্যন্ত আনুপাতিক গ্রস</div>
+                            <div id="mtdStatAccruedGross" style="font-size:18px; font-weight:800; color:#0f172a; margin-top:3px;">৳ ০</div>
+                            <div id="mtdStatFullGrossSub" style="font-size:11px; color:#64748b; margin-top:2px;">পূর্ণ মাসের গ্রস: ৳ ০</div>
+                        </div>
+                        <div style="background:#fef2f2; padding:13px; border-radius:8px; border-left:4px solid #dc2626;">
+                            <div style="font-size:11.5px; color:#475569; font-weight:600;">➖ অনুপস্থিতি কর্তন</div>
+                            <div id="mtdStatDeduction" style="font-size:18px; font-weight:800; color:#991b1b; margin-top:3px;">৳ ০</div>
+                            <div id="mtdStatWorkersSub" style="font-size:11px; color:#64748b; margin-top:2px;">সক্রিয় কর্মী: ০ জন</div>
+                        </div>
+                        <div style="background:#ecfdf5; padding:13px; border-radius:8px; border-left:4px solid #10b981;">
+                            <div style="font-size:11.5px; color:#475569; font-weight:600;">💵 আজ পর্যন্ত অর্জিত মূল বেতন</div>
+                            <div id="mtdStatNet" style="font-size:18px; font-weight:800; color:#065f46; margin-top:3px;">৳ ০</div>
+                            <div style="font-size:11px; color:#64748b; margin-top:2px;">ওভারটাইম বাদে নিট</div>
+                        </div>
+                        <div style="background:#fffbeb; padding:13px; border-radius:8px; border-left:4px solid #f59e0b;">
+                            <div style="font-size:11.5px; color:#475569; font-weight:600;">⏱️ আজ পর্যন্ত ওভারটাইম</div>
+                            <div id="mtdStatOT" style="font-size:18px; font-weight:800; color:#b45309; margin-top:3px;">৳ ০</div>
+                            <div id="mtdStatOtHrsSub" style="font-size:11px; color:#64748b; margin-top:2px;">০ ঘণ্টা</div>
+                        </div>
+                        <div style="background:linear-gradient(135deg, #0f766e 0%, #115e59 100%); padding:13px; border-radius:8px; color:white; box-shadow:0 2px 6px rgba(15,118,110,0.22);">
+                            <div style="font-size:11.5px; color:#ccfbf1; font-weight:700;">💰 আজ পর্যন্ত সর্বমোট প্রদেয়</div>
+                            <div id="mtdStatGrandTotal" style="font-size:21px; font-weight:900; color:#ffffff; margin-top:3px;">৳ ০</div>
+                            <div style="font-size:11px; color:#99f6e4; margin-top:2px;">মূল বেতন + ওভারটাইম</div>
+                        </div>
+                    </div>
+
+                    <!-- Print Header -->
+                    <div class="salary-print-header" style="text-align:center; margin-bottom:14px;">
+                        <h2 class="printFactoryNameEn" style="font-size:20px; margin:0; text-transform:uppercase;">FAIR POLY LTD.</h2>
+                        <h3 class="printFactoryNameBn" style="font-size:16px; margin:2px 0 0 0;">ফেয়ার পলি লিঃ</h3>
+                        <p class="printFactoryAddress" style="font-size:12px; margin:2px 0; color:#555;">কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</p>
+                        <h4 style="margin:6px 0 0 0; font-size:14.5px; font-weight:bold; text-decoration:underline; color:#0f766e;">
+                            LIVE MONTH-TO-DATE (MTD) SALARY STATEMENT — <span id="liveMtdPrintSubtitle">DECEMBER 2026</span>
+                        </h4>
+                    </div>
+
+                    <!-- Section-wise Summary Table -->
+                    <div style="margin-bottom:18px;">
+                        <h4 style="margin:0 0 8px 0; font-size:13.5px; color:#0f766e; font-weight:700;">🏭 সেকশন-ভিত্তিক আজ পর্যন্ত বেতনের সারসংক্ষেপ (Section Summary)</h4>
+                        <div style="overflow-x:auto;">
+                            <table style="width:100%; border-collapse:collapse; font-size:11.5px; text-align:center;">
+                                <thead>
+                                    <tr style="background:#0f766e; color:white;">
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:left;">সেকশন (Section)</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 6px;">কর্মী (সক্রিয়/মোট)</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right;">পূর্ণ মাসের গ্রস</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right;">আজ পর্যন্ত গ্রস</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right;">কর্তন</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right;">আজ পর্যন্ত মূল বেতন</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 6px;">ওটি ঘণ্টা</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right;">ওটি টাকা</th>
+                                        <th style="border:1px solid #0d9488; padding:6px 8px; text-align:right; background:#115e59;">আজ পর্যন্ত মোট প্রদেয়</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="liveMtdSectionBody">
+                                    <tr><td colspan="9" style="padding:14px; color:#64748b; border:1px solid #cbd5e1;">লোড হচ্ছে...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Worker-wise Live MTD Table -->
+                    <div>
+                        <h4 style="margin:0 0 8px 0; font-size:13.5px; color:#1e293b; font-weight:700;">👥 কর্মী-ভিত্তিক আজ পর্যন্ত বিস্তারিত বেতন ও ওটি (Worker-wise Live Breakdown)</h4>
+                        <div style="overflow-x:auto;">
+                            <table class="salary-data-table" id="liveMtdDataTable" style="width:100%; border-collapse:collapse; font-size:11px; text-align:center;">
+                                <thead>
+                                    <tr style="background:#f1f5f9; font-weight:bold;">
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 4px;">SL</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">Card No</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 8px; text-align:left;">Name of Employee</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; text-align:left;">Designation</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">Section</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">Monthly Gross</th>
+                                        <th colspan="5" style="border:1px solid #94a3b8; padding:3px 2px;">আজ পর্যন্ত হাজিরা (Days)</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">আজ পর্যন্ত গ্রস</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">কর্তন</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; background:#ecfdf5; color:#065f46;">অর্জিত বেতন</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 5px;">ওটি ঘণ্টা</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; background:#fffbeb; color:#92400e;">ওটি টাকা</th>
+                                        <th rowspan="2" style="border:1px solid #94a3b8; padding:5px 6px; background:#ccfbf1; color:#115e59; font-weight:800;">আজ পর্যন্ত মোট প্রদেয়</th>
+                                        <th rowspan="2" class="no-print" style="border:1px solid #94a3b8; padding:5px 5px;">হাজিরা</th>
+                                    </tr>
+                                    <tr style="background:#f8fafc; font-weight:600; font-size:10px;">
+                                        <th style="border:1px solid #94a3b8; padding:3px 3px;">P</th>
+                                        <th style="border:1px solid #94a3b8; padding:3px 3px;">A</th>
+                                        <th style="border:1px solid #94a3b8; padding:3px 3px;">L</th>
+                                        <th style="border:1px solid #94a3b8; padding:3px 3px;">H</th>
+                                        <th style="border:1px solid #94a3b8; padding:3px 3px;">Pay</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="liveMtdTableBody">
+                                    <tr>
+                                        <td colspan="18" style="padding:24px; color:#64748b; border:1px solid #cbd5e1;">
+                                            ⏳ চলতি মাসের আজ পর্যন্ত লাইভ বেতন হিসাব হচ্ছে...
+                                        </td>
+                                    </tr>
+                                </tbody>
+                                <tfoot id="liveMtdTableFoot" style="display:none; font-weight:bold; background:#e2e8f0;">
+                                    <tr>
+                                        <td colspan="5" style="border:1px solid #64748b; padding:7px 8px; text-align:right;">সর্বমোট (Grand Total):</td>
+                                        <td id="mtdFootMonthlyGross" style="border:1px solid #64748b; padding:7px 5px; text-align:right;">0</td>
+                                        <td colspan="5" id="mtdFootDaysInfo" style="border:1px solid #64748b; padding:7px 4px; font-size:10.5px;">—</td>
+                                        <td id="mtdFootAccruedGross" style="border:1px solid #64748b; padding:7px 5px; text-align:right;">0</td>
+                                        <td id="mtdFootDeduction" style="border:1px solid #64748b; padding:7px 5px; text-align:right; color:#991b1b;">0</td>
+                                        <td id="mtdFootNet" style="border:1px solid #64748b; padding:7px 6px; text-align:right; background:#d1fae5; color:#065f46;">0</td>
+                                        <td id="mtdFootOtHrs" style="border:1px solid #64748b; padding:7px 5px;">0</td>
+                                        <td id="mtdFootOtAmt" style="border:1px solid #64748b; padding:7px 6px; text-align:right; background:#fef3c7; color:#92400e;">0</td>
+                                        <td id="mtdFootGrandTotal" style="border:1px solid #64748b; padding:7px 6px; text-align:right; background:#99f6e4; color:#115e59; font-size:12.5px;">0</td>
+                                        <td class="no-print" style="border:1px solid #64748b;"></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="salary-sheet-signatures" style="margin-top:40px; display:flex; justify-content:space-between; text-align:center; font-size:12px;">
                         <div>
                             <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
                             <span>Prepared By</span>
@@ -4130,7 +4320,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261214d"></script>
+    <script src="/static/js/app.js?v=20261214e"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

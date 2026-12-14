@@ -4009,6 +4009,463 @@ def sync_payroll_from_attendance():
 
 
 # =====================================================================
+# LIVE MONTH-TO-DATE (MTD) SALARY ENGINE & EXCEL EXPORT (READ-ONLY)
+# =====================================================================
+
+def _calc_live_mtd_payroll(year, month, up_to_day=None, formula='bla_prorata',
+                           preloaded_punches=None, preloaded_manual=None, preloaded_emps=None):
+    """
+    Calculate live Month-to-Date (MTD) earned salary up to `up_to_day` (default: today for current month,
+    or last day for past months) strictly from biometric punches, manual attendance, approved leaves,
+    and declared factory/govt holidays — without touching saved `payroll_records` or external uploads.
+    """
+    _, num_days = calendar.monthrange(year, month)
+    today_d = bd_now().date()
+    month_start = datetime(year, month, 1).date()
+    month_str = month_start.strftime('%B %Y')
+    ym_str = f"{year:04d}-{month:02d}"
+
+    if up_to_day is None:
+        if (year, month) == (today_d.year, today_d.month):
+            cutoff_day = today_d.day
+        elif month_start > today_d:
+            cutoff_day = 1
+        else:
+            cutoff_day = num_days
+    else:
+        try:
+            cutoff_day = max(1, min(num_days, int(up_to_day)))
+        except Exception:
+            cutoff_day = today_d.day if (year, month) == (today_d.year, today_d.month) else num_days
+
+    as_of_date = datetime(year, month, cutoff_day).date()
+    as_of_str = as_of_date.strftime('%Y-%m-%d')
+    formula_mode = 'payable_days_gross' if str(formula or '').strip() == 'payable_days_gross' else 'bla_prorata'
+
+    if preloaded_punches is not None:
+        card_punches = preloaded_punches
+    else:
+        card_punches, _ = get_month_punches_all(year, month)
+
+    if preloaded_manual is not None:
+        month_manual_map = preloaded_manual
+    else:
+        month_manual_map = get_month_manual_attendance_map(year, month)
+
+    if preloaded_emps is not None:
+        emp_rows = preloaded_emps
+    else:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id, emp_id_en, name_en, name_bn, designation_en, designation_bn, section_en, grade,
+                   gross_salary, joining_date_en, joining_date_bn,
+                   leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
+            FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC
+        """)
+        emp_rows = cur.fetchall()
+        conn.close()
+
+    ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1599'}
+
+    records = []
+    sec_summary_map = {}
+
+    tot_monthly_gross = 0.0
+    tot_accrued_gross = 0.0
+    tot_deduction = 0.0
+    tot_earned_net = 0.0
+    tot_ot_hours = 0.0
+    tot_ot_amount = 0.0
+    tot_payable = 0.0
+    active_workers = 0
+    inactive_workers = 0
+
+    for row in emp_rows:
+        db_id = row['id']
+        card = str(row['emp_id_en'] or '').strip()
+        if not card:
+            continue
+        name_en = row['name_en'] or row['name_bn'] or f"Employee {card}"
+        name_bn = row['name_bn'] or name_en
+        desig = row['designation_en'] or row['designation_bn'] or 'Worker'
+        sec = (row['section_en'] or 'Production').strip()
+        grade = str(row['grade'] or '4')
+        gross = float(row['gross_salary']) if row['gross_salary'] else 12500.0
+        join_raw = (row['joining_date_en'] or row['joining_date_bn'] or '').strip()
+        join_d = _parse_any_date(join_raw)
+
+        # Salary structure (identical to Fair Poly BLA 2006 & Gazette 2023 rules)
+        medical = 750.0
+        ta = 450.0
+        fa = 1250.0
+        if gross <= 9875.0 or 'trainee' in grade.lower() or 'ট্রেনি' in grade:
+            basic = 4950.0
+            house_rent = 2475.0
+        else:
+            basic = round((gross - 2450.0) / 1.5, 2)
+            house_rent = round(basic * 0.5, 2)
+
+        is_ho = card in ho_cards or 'office' in sec.lower() or 'manager' in desig.lower() or 'executive' in desig.lower()
+        is_exempt = is_exempt_from_ot(sec, desig, card)
+        ot_rate = 0.0 if is_exempt else round(basic / 104.0, 2)
+
+        # Determine start day within this month (respect mid-month joining)
+        if join_d and join_d > as_of_date:
+            start_day = cutoff_day + 1  # Not yet joined by as_of_date
+        elif join_d and join_d > month_start:
+            start_day = join_d.day
+        else:
+            start_day = 1
+
+        eligible_days = max(0, cutoff_day - start_day + 1)
+        w_pts = card_punches.get(card, [])
+        emp_man = month_manual_map.get(card, {})
+        ld = get_employee_leave_dates(
+            row['leave_records'], row['leave_cl_taken'], row['leave_sl_taken'],
+            row['leave_el_taken'], row['leave_start_date']
+        )
+
+        wk_cache = {}
+        p_cnt = 0
+        late_cnt = 0
+        l_cnt = 0
+        h_cnt = 0
+        a_cnt = 0
+        night_pend_cnt = 0
+        ot_hrs = 0.0
+
+        for d_num in range(start_day, cutoff_day + 1):
+            cur_date = datetime(year, month, d_num).date()
+            cur_d_str = cur_date.strftime('%Y-%m-%d')
+            res = evaluate_worker_day(
+                card=card,
+                cur_date=cur_date,
+                all_punches=w_pts,
+                section=sec,
+                designation=desig,
+                is_ho=is_ho,
+                leave_dates=ld,
+                week_cache=wk_cache,
+                manual_rec=emp_man.get(cur_d_str)
+            )
+            st = res['status']
+            if st in ('Present', 'Late'):
+                p_cnt += 1
+                if st == 'Late':
+                    late_cnt += 1
+            elif st == 'Leave':
+                l_cnt += 1
+            elif st in ('Weekend', 'Holiday'):
+                h_cnt += 1
+            elif st == 'NightPending':
+                night_pend_cnt += 1
+            elif st == 'Absent':
+                a_cnt += 1
+
+            if not is_exempt:
+                ot_hrs += float(res.get('ot_hours') or 0.0)
+
+        ot_hrs = round(ot_hrs, 1)
+        ot_amount = round(ot_hrs * ot_rate, 2)
+        accrued_gross = round((gross / float(num_days)) * eligible_days, 2) if eligible_days > 0 else 0.0
+
+        if eligible_days == 0:
+            payable_days = 0
+            absent_deduction = 0.0
+            earned_net = 0.0
+            is_inactive = True
+            status_note = 'যোগদান হয়নি'
+        elif p_cnt == 0 and l_cnt == 0 and not is_ho and night_pend_cnt == 0:
+            # No presence or leave in the elapsed period -> don't pay unpaid Fridays/allowances
+            payable_days = 0
+            absent_deduction = accrued_gross
+            earned_net = 0.0
+            is_inactive = True
+            status_note = 'কোনো হাজিরা নেই'
+        else:
+            payable_days = p_cnt + l_cnt + h_cnt + night_pend_cnt
+            is_inactive = False
+            status_note = ''
+            if formula_mode == 'payable_days_gross':
+                earned_net = round((gross / float(num_days)) * payable_days, 2)
+                absent_deduction = round(max(0.0, accrued_gross - earned_net), 2)
+            else:
+                absent_deduction = round((basic / float(num_days)) * a_cnt, 2)
+                earned_net = round(max(0.0, accrued_gross - absent_deduction), 2)
+
+        total_payable = round(earned_net + ot_amount, 2)
+
+        if is_inactive:
+            inactive_workers += 1
+        else:
+            active_workers += 1
+
+        tot_monthly_gross += gross
+        tot_accrued_gross += accrued_gross
+        tot_deduction += absent_deduction
+        tot_earned_net += earned_net
+        tot_ot_hours += ot_hrs
+        tot_ot_amount += ot_amount
+        tot_payable += total_payable
+
+        if sec not in sec_summary_map:
+            sec_summary_map[sec] = {
+                'section': sec,
+                'total_workers': 0,
+                'active_workers': 0,
+                'monthly_gross': 0.0,
+                'accrued_gross': 0.0,
+                'absent_deduction': 0.0,
+                'earned_net': 0.0,
+                'ot_hours': 0.0,
+                'ot_amount': 0.0,
+                'total_payable': 0.0
+            }
+        sm = sec_summary_map[sec]
+        sm['total_workers'] += 1
+        if not is_inactive:
+            sm['active_workers'] += 1
+        sm['monthly_gross'] = round(sm['monthly_gross'] + gross, 2)
+        sm['accrued_gross'] = round(sm['accrued_gross'] + accrued_gross, 2)
+        sm['absent_deduction'] = round(sm['absent_deduction'] + absent_deduction, 2)
+        sm['earned_net'] = round(sm['earned_net'] + earned_net, 2)
+        sm['ot_hours'] = round(sm['ot_hours'] + ot_hrs, 1)
+        sm['ot_amount'] = round(sm['ot_amount'] + ot_amount, 2)
+        sm['total_payable'] = round(sm['total_payable'] + total_payable, 2)
+
+        records.append({
+            'db_id': db_id,
+            'emp_id': card,
+            'name': name_en,
+            'name_bn': name_bn,
+            'designation': desig,
+            'section': sec,
+            'grade': grade,
+            'joining_date': join_raw,
+            'gross': round(gross, 2),
+            'basic': basic,
+            'house_rent': house_rent,
+            'medical': medical,
+            'ta': ta,
+            'fa': fa,
+            'eligible_days': eligible_days,
+            'present_days': p_cnt,
+            'late_days': late_cnt,
+            'leave_days': l_cnt,
+            'holiday_days': h_cnt,
+            'absent_days': a_cnt,
+            'night_pending_days': night_pend_cnt,
+            'payable_days': payable_days,
+            'accrued_gross': accrued_gross,
+            'absent_deduction': absent_deduction,
+            'earned_net': earned_net,
+            'ot_hours': ot_hrs,
+            'ot_rate': ot_rate,
+            'ot_amount': ot_amount,
+            'total_payable': total_payable,
+            'is_inactive': is_inactive,
+            'status_note': status_note
+        })
+
+    sec_order = ['Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Factory staff', 'Head Office', 'Office / Home Staff']
+    section_summary = sorted(
+        sec_summary_map.values(),
+        key=lambda x: (sec_order.index(x['section']) if x['section'] in sec_order else 99, x['section'])
+    )
+
+    progress_pct = round((cutoff_day / float(num_days)) * 100.0, 1)
+
+    return {
+        'success': True,
+        'meta': {
+            'month_str': month_str,
+            'ym': ym_str,
+            'year': year,
+            'month': month,
+            'as_of_date': as_of_str,
+            'as_of_date_bn': _iso_to_bn_date(as_of_str),
+            'as_of_day': cutoff_day,
+            'days_in_month': num_days,
+            'progress_pct': progress_pct,
+            'is_current_month': ((year, month) == (today_d.year, today_d.month)),
+            'today_date': today_d.strftime('%Y-%m-%d'),
+            'formula': formula_mode,
+            'total_workers': len(records),
+            'active_workers': active_workers,
+            'inactive_workers': inactive_workers
+        },
+        'totals': {
+            'monthly_gross': round(tot_monthly_gross, 2),
+            'accrued_gross': round(tot_accrued_gross, 2),
+            'absent_deduction': round(tot_deduction, 2),
+            'earned_net': round(tot_earned_net, 2),
+            'total_ot_hours': round(tot_ot_hours, 1),
+            'total_ot_amount': round(tot_ot_amount, 2),
+            'total_payable': round(tot_payable, 2)
+        },
+        'section_summary': section_summary,
+        'records': records
+    }
+
+
+@app.route('/api/payroll/live-mtd', methods=['GET'])
+def api_payroll_live_mtd():
+    date_arg = (request.args.get('date') or '').strip()
+    month_arg = (request.args.get('month') or '').strip()
+    formula_arg = (request.args.get('formula') or 'bla_prorata').strip()
+
+    today_d = bd_now().date()
+    up_to_day = None
+    if date_arg:
+        parsed_d = _parse_any_date(date_arg)
+        if parsed_d:
+            year, month, up_to_day = parsed_d.year, parsed_d.month, parsed_d.day
+        else:
+            year, month = today_d.year, today_d.month
+            up_to_day = today_d.day
+    elif month_arg:
+        year, month, _, _ = parse_month_param(month_arg)
+    else:
+        year, month, up_to_day = today_d.year, today_d.month, today_d.day
+
+    res = _calc_live_mtd_payroll(year, month, up_to_day=up_to_day, formula=formula_arg)
+    return jsonify(res)
+
+
+@app.route('/api/payroll/live-mtd/export-excel', methods=['GET'])
+def api_payroll_live_mtd_export_excel():
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    date_arg = (request.args.get('date') or '').strip()
+    month_arg = (request.args.get('month') or '').strip()
+    formula_arg = (request.args.get('formula') or 'bla_prorata').strip()
+    sec_filter = (request.args.get('section') or '').strip().lower()
+
+    today_d = bd_now().date()
+    up_to_day = None
+    if date_arg:
+        parsed_d = _parse_any_date(date_arg)
+        if parsed_d:
+            year, month, up_to_day = parsed_d.year, parsed_d.month, parsed_d.day
+        else:
+            year, month, up_to_day = today_d.year, today_d.month, today_d.day
+    elif month_arg:
+        year, month, _, _ = parse_month_param(month_arg)
+    else:
+        year, month, up_to_day = today_d.year, today_d.month, today_d.day
+
+    data = _calc_live_mtd_payroll(year, month, up_to_day=up_to_day, formula=formula_arg)
+    meta = data['meta']
+    recs = data['records']
+    if sec_filter:
+        recs = [r for r in recs if (r.get('section') or '').lower() == sec_filter]
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = f"MTD {meta['as_of_date']}"
+
+    thin = Side(border_style="thin", color="94A3B8")
+    bdr = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_fill = PatternFill("solid", fgColor="0F766E")
+    sub_fill = PatternFill("solid", fgColor="CCFBF1")
+    tot_fill = PatternFill("solid", fgColor="E2E8F0")
+
+    ws.merge_cells('A1:R1')
+    ws['A1'] = "FAIR POLY LTD. — LIVE MONTH-TO-DATE (MTD) EARNED SALARY SHEET"
+    ws['A1'].font = Font(name="Calibri", size=14, bold=True, color="0F172A")
+    ws['A1'].alignment = Alignment(horizontal="center")
+
+    formula_lbl = "Payable Days Pro-Rata Gross" if meta['formula'] == 'payable_days_gross' else "BLA 2006 Pro-Rata (Basic Absent Deduction)"
+    ws.merge_cells('A2:R2')
+    ws['A2'] = f"Period: {meta['month_str']} (Day 1 to {meta['as_of_day']} of {meta['days_in_month']} | As of {meta['as_of_date']}) — Formula: {formula_lbl}"
+    ws['A2'].font = Font(name="Calibri", size=10, italic=True, color="334155")
+    ws['A2'].alignment = Alignment(horizontal="center")
+
+    headers = [
+        'SL', 'Card No', 'Name of Employee', 'Designation', 'Section',
+        'Monthly Gross', 'Basic', 'P', 'A', 'L', 'H', 'Pay Days',
+        'MTD Gross', 'Abs. Ded', 'MTD Net Salary', 'OT Hrs', 'OT Amount', 'MTD Total Payable'
+    ]
+
+    row_idx = 4
+    for c_i, h_txt in enumerate(headers, 1):
+        cell = ws.cell(row=row_idx, column=c_i, value=h_txt)
+        cell.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        cell.fill = hdr_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = bdr
+    ws.row_dimensions[row_idx].height = 24
+
+    s_mg = s_ag = s_ded = s_net = s_oth = s_ota = s_tot = 0.0
+    for idx, r in enumerate(recs, 1):
+        row_idx += 1
+        vals = [
+            idx, r['emp_id'], r['name'], r['designation'], r['section'],
+            round(r['gross']), round(r['basic']), r['present_days'], r['absent_days'],
+            r['leave_days'], r['holiday_days'], r['payable_days'],
+            round(r['accrued_gross']), round(r['absent_deduction']), round(r['earned_net']),
+            r['ot_hours'], round(r['ot_amount']), round(r['total_payable'])
+        ]
+        s_mg += r['gross']
+        s_ag += r['accrued_gross']
+        s_ded += r['absent_deduction']
+        s_net += r['earned_net']
+        s_oth += r['ot_hours']
+        s_ota += r['ot_amount']
+        s_tot += r['total_payable']
+        for c_i, v in enumerate(vals, 1):
+            cell = ws.cell(row=row_idx, column=c_i, value=v)
+            cell.font = Font(name="Calibri", size=10, bold=(c_i in (15, 18)))
+            cell.border = bdr
+            if c_i in (3, 4, 5):
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+            elif c_i in (6, 7, 13, 14, 15, 17, 18):
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+                cell.number_format = '#,##0'
+            else:
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            if c_i == 18:
+                cell.fill = sub_fill
+
+    row_idx += 1
+    tot_vals = [
+        '', '', f"TOTAL ({len(recs)} Workers)", '', '',
+        round(s_mg), '', '', '', '', '', '',
+        round(s_ag), round(s_ded), round(s_net), round(s_oth, 1), round(s_ota), round(s_tot)
+    ]
+    for c_i, v in enumerate(tot_vals, 1):
+        cell = ws.cell(row=row_idx, column=c_i, value=v)
+        cell.font = Font(name="Calibri", size=10, bold=True)
+        cell.fill = tot_fill
+        cell.border = bdr
+        if c_i in (6, 13, 14, 15, 17, 18):
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+            cell.number_format = '#,##0'
+        elif c_i == 3:
+            cell.alignment = Alignment(horizontal="left", vertical="center")
+        else:
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    widths = [5, 10, 26, 20, 14, 13, 11, 5, 5, 5, 5, 9, 12, 11, 14, 8, 12, 16]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    fname = f"FairPoly_Live_MTD_Salary_{meta['as_of_date']}.xlsx"
+    return send_file(
+        bio,
+        as_attachment=True,
+        download_name=fname,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+
+
+# =====================================================================
 # MONTHLY WORKER-WISE OT SUBTOTAL API & EXCEL EXPORT
 # =====================================================================
 
@@ -4641,6 +5098,7 @@ def _build_dashboard_summary():
 
     cur.execute("""
         SELECT id, emp_id_en, name_en, name_bn, designation_en, designation_bn, section_en, grade, gross_salary,
+               joining_date_en, joining_date_bn,
                worker_photo, nid_no, father_bn, father_en,
                leave_records, leave_cl_taken, leave_sl_taken, leave_el_taken, leave_start_date
         FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC
@@ -4857,7 +5315,7 @@ def _build_dashboard_summary():
             }
         sec_map[sec]['total_workers'] += 1
 
-        is_ho = card in ho_cards or 'head office' in sec.lower() or 'manager' in desig.lower() or 'executive' in desig.lower()
+        is_ho = card in ho_cards or 'office' in sec.lower() or 'manager' in desig.lower() or 'executive' in desig.lower()
         ld = get_employee_leave_dates(
             row['leave_records'], row['leave_cl_taken'], row['leave_sl_taken'],
             row['leave_el_taken'], row['leave_start_date']
@@ -5104,6 +5562,21 @@ def _build_dashboard_summary():
 
     completed_3m_labels = [datetime(y, m, 1).strftime('%B %Y') for y, m in completed_3m]
 
+    # Live Month-to-Date (MTD) earned salary up to today (reusing preloaded punches/manual/emps)
+    live_mtd_snap = {}
+    try:
+        mtd_res = _calc_live_mtd_payroll(
+            cur_y, cur_m, up_to_day=today_d.day, formula='bla_prorata',
+            preloaded_punches=punches_by_pin, preloaded_manual=manual_by_emp, preloaded_emps=db_emps
+        )
+        live_mtd_snap = {
+            'meta': mtd_res['meta'],
+            'totals': mtd_res['totals'],
+            'section_summary': mtd_res['section_summary']
+        }
+    except Exception as e:
+        print("Dashboard live MTD payroll error:", e)
+
     return {
         'success': True,
         'meta': {
@@ -5187,6 +5660,7 @@ def _build_dashboard_summary():
         },
         'section_breakdown': section_breakdown,
         'payroll_overview': payroll_snap,
+        'live_mtd_payroll': live_mtd_snap,
         'alerts': {
             'missing_photo': missing_photo_list,
             'missing_info': missing_info_list,

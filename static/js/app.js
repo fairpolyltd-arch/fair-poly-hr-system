@@ -2645,41 +2645,271 @@ function printAllDocuments() {
 let currentPayrollRecords = [];
 let displayedPayrollRecords = [];
 let currentPayrollSubTab = 'salary';
+let currentLiveMtdData = null;
 
 function switchPayrollSubTab(tabName) {
-    currentPayrollSubTab = (tabName === 'ot' || tabName === 'summary') ? tabName : 'salary';
+    currentPayrollSubTab = (tabName === 'ot' || tabName === 'summary' || tabName === 'live_mtd') ? tabName : 'salary';
     const salArea = document.getElementById('salarySheetPrintArea');
     const otArea = document.getElementById('otSheetPrintArea');
     const sumArea = document.getElementById('summarySheetPrintArea');
+    const mtdArea = document.getElementById('liveMtdPrintArea');
 
     const btnSal = document.getElementById('btnPaySubSalary');
     const btnOt = document.getElementById('btnPaySubOT');
     const btnSum = document.getElementById('btnPaySubSummary');
+    const btnMtd = document.getElementById('btnPaySubLiveMtd');
 
-    const resetBtn = (btn) => {
+    const resetBtn = (btn, isTeal) => {
         if (!btn) return;
-        btn.style.background = '#f1f5f9';
-        btn.style.color = '#1e293b';
-        btn.style.border = '1px solid #cbd5e1';
+        btn.style.setProperty('background', isTeal ? '#f0fdfa' : '#f1f5f9', 'important');
+        btn.style.setProperty('color', isTeal ? '#0f766e' : '#1e293b', 'important');
+        btn.style.setProperty('border', isTeal ? '1.5px solid #14b8a6' : '1px solid #cbd5e1', 'important');
     };
     const activeBtn = (btn, bg) => {
         if (!btn) return;
-        btn.style.background = bg;
-        btn.style.color = '#ffffff';
-        btn.style.border = 'none';
+        btn.style.setProperty('background', bg, 'important');
+        btn.style.setProperty('color', '#ffffff', 'important');
+        btn.style.setProperty('border', 'none', 'important');
     };
 
     if (salArea) salArea.style.display = (currentPayrollSubTab === 'salary') ? 'block' : 'none';
     if (otArea) otArea.style.display = (currentPayrollSubTab === 'ot') ? 'block' : 'none';
     if (sumArea) sumArea.style.display = (currentPayrollSubTab === 'summary') ? 'block' : 'none';
+    if (mtdArea) mtdArea.style.display = (currentPayrollSubTab === 'live_mtd') ? 'block' : 'none';
 
-    resetBtn(btnSal);
-    resetBtn(btnOt);
-    resetBtn(btnSum);
+    // Hide duplicate saved-sheet summary/filter bars when viewing Live MTD (keep upload config card visible!)
+    const isMtd = (currentPayrollSubTab === 'live_mtd');
+    const sumGrid = document.querySelector('#tab-14 .payroll-summary-grid');
+    const fltBar = document.querySelector('#tab-14 .payroll-filter-bar');
+    if (sumGrid) sumGrid.style.display = isMtd ? 'none' : 'grid';
+    if (fltBar) fltBar.style.display = isMtd ? 'none' : 'flex';
+
+    resetBtn(btnSal, false);
+    resetBtn(btnOt, false);
+    resetBtn(btnSum, false);
+    resetBtn(btnMtd, true);
 
     if (currentPayrollSubTab === 'ot') activeBtn(btnOt, '#d97706');
     else if (currentPayrollSubTab === 'summary') activeBtn(btnSum, '#059669');
-    else activeBtn(btnSal, '#1d4ed8');
+    else if (currentPayrollSubTab === 'live_mtd') {
+        activeBtn(btnMtd, '#0f766e');
+        loadLiveMtdSalary();
+    } else activeBtn(btnSal, '#1d4ed8');
+}
+
+async function loadLiveMtdSalary() {
+    const dateInput = document.getElementById('liveMtdDateInput');
+    const formulaSel = document.getElementById('liveMtdFormulaSelect');
+    const tbody = document.getElementById('liveMtdTableBody');
+    const secBody = document.getElementById('liveMtdSectionBody');
+
+    const dateVal = dateInput ? (dateInput.value || '').trim() : '';
+    const formulaVal = formulaSel ? (formulaSel.value || 'bla_prorata') : 'bla_prorata';
+
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="18" style="padding:24px; color:#0f766e; border:1px solid #cbd5e1; font-weight:600;">⏳ আজ পর্যন্ত লাইভ বেতন ও ওভারটাইম হিসাব করা হচ্ছে...</td></tr>';
+    }
+    if (secBody) {
+        secBody.innerHTML = '<tr><td colspan="9" style="padding:14px; color:#64748b; border:1px solid #cbd5e1;">হিসাব হচ্ছে...</td></tr>';
+    }
+
+    try {
+        const params = new URLSearchParams();
+        if (dateVal) params.set('date', dateVal);
+        if (formulaVal) params.set('formula', formulaVal);
+
+        const resp = await fetch(`/api/payroll/live-mtd?${params.toString()}`);
+        const data = await resp.json();
+        if (!data || !data.success) {
+            throw new Error((data && data.error) || 'Failed to load live MTD salary');
+        }
+        currentLiveMtdData = data;
+
+        const meta = data.meta || {};
+        if (dateInput && !dateInput.value && meta.as_of_date) {
+            dateInput.value = meta.as_of_date;
+        }
+
+        // Populate section filter dropdown (preserving selection)
+        const secSel = document.getElementById('liveMtdSectionFilter');
+        if (secSel) {
+            const prevSec = secSel.value || '';
+            const secs = (data.section_summary || []).map(s => s.section);
+            secSel.innerHTML = '<option value="">সকল সেকশন (All)</option>' +
+                secs.map(s => `<option value="${s}">${s}</option>`).join('');
+            if (prevSec && secs.includes(prevSec)) {
+                secSel.value = prevSec;
+            }
+        }
+
+        renderLiveMtdTables();
+    } catch (err) {
+        console.error('loadLiveMtdSalary error:', err);
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="18" style="padding:20px; color:#dc2626; border:1px solid #fca5a5;">❌ লাইভ বেতন লোড করতে সমস্যা হয়েছে: ${err.message}</td></tr>`;
+        }
+    }
+}
+
+function renderLiveMtdTables() {
+    if (!currentLiveMtdData) return;
+    const data = currentLiveMtdData;
+    const meta = data.meta || {};
+    const allRecs = data.records || [];
+
+    const secFilter = (document.getElementById('liveMtdSectionFilter')?.value || '').trim().toLowerCase();
+    const searchQ = (document.getElementById('liveMtdSearchInput')?.value || '').trim().toLowerCase();
+
+    const filtered = allRecs.filter(r => {
+        if (secFilter && (r.section || '').toLowerCase() !== secFilter) return false;
+        if (searchQ) {
+            const hay = `${r.emp_id} ${r.name} ${r.name_bn || ''} ${r.designation} ${r.section}`.toLowerCase();
+            if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+    });
+
+    // Recompute totals for currently filtered rows so KPI cards reflect active filter too!
+    let sMonthlyGross = 0, sAccruedGross = 0, sDed = 0, sNet = 0, sOtHrs = 0, sOtAmt = 0, sTotal = 0;
+    let activeCnt = 0, inactiveCnt = 0;
+    filtered.forEach(r => {
+        sMonthlyGross += Number(r.gross || 0);
+        sAccruedGross += Number(r.accrued_gross || 0);
+        sDed += Number(r.absent_deduction || 0);
+        sNet += Number(r.earned_net || 0);
+        sOtHrs += Number(r.ot_hours || 0);
+        sOtAmt += Number(r.ot_amount || 0);
+        sTotal += Number(r.total_payable || 0);
+        if (r.is_inactive) inactiveCnt++;
+        else activeCnt++;
+    });
+
+    const fmtTk = (v) => `৳ ${Math.round(Number(v || 0)).toLocaleString()}`;
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+
+    setT('mtdStatPeriod', `${meta.month_str || ''} (১–${toBnNum(meta.as_of_day || 0)} দিন)`);
+    setT('mtdStatPeriodSub', `${toBnNum(meta.as_of_day || 0)} / ${toBnNum(meta.days_in_month || 31)} দিন (${meta.progress_pct || 0}%) • তারিখ: ${meta.as_of_date_bn || meta.as_of_date || ''}`);
+    setT('mtdStatAccruedGross', fmtTk(sAccruedGross));
+    setT('mtdStatFullGrossSub', `পূর্ণ মাসের গ্রস: ${fmtTk(sMonthlyGross)}`);
+    setT('mtdStatDeduction', fmtTk(sDed));
+    setT('mtdStatWorkersSub', `সক্রিয় কর্মী: ${toBnNum(activeCnt)} / ${toBnNum(filtered.length)} জন${inactiveCnt > 0 ? ` (হাজিরা শূন্য: ${toBnNum(inactiveCnt)})` : ''}`);
+    setT('mtdStatNet', fmtTk(sNet));
+    setT('mtdStatOT', fmtTk(sOtAmt));
+    setT('mtdStatOtHrsSub', `মোট ${Number(sOtHrs.toFixed(1)).toLocaleString()} ঘণ্টা`);
+    setT('mtdStatGrandTotal', fmtTk(sTotal));
+
+    const fLbl = meta.formula === 'payable_days_gross' ? 'Payable Days Pro-Rata' : 'BLA 2006 Pro-Rata';
+    setT('liveMtdPrintSubtitle', `${(meta.month_str || '').toUpperCase()} — DAY 1 TO ${meta.as_of_day} OF ${meta.days_in_month} (AS OF ${meta.as_of_date}) [${fLbl}]`);
+
+    // 1. Render Section Summary Table
+    const secBody = document.getElementById('liveMtdSectionBody');
+    if (secBody) {
+        const secList = (data.section_summary || []).filter(s => !secFilter || (s.section || '').toLowerCase() === secFilter);
+        let htmlS = '';
+        let tAct = 0, tTotW = 0, tMg = 0, tAg = 0, tDd = 0, tNt = 0, tOh = 0, tOa = 0, tTp = 0;
+        secList.forEach(s => {
+            tAct += s.active_workers || 0;
+            tTotW += s.total_workers || 0;
+            tMg += s.monthly_gross || 0;
+            tAg += s.accrued_gross || 0;
+            tDd += s.absent_deduction || 0;
+            tNt += s.earned_net || 0;
+            tOh += s.ot_hours || 0;
+            tOa += s.ot_amount || 0;
+            tTp += s.total_payable || 0;
+            htmlS += `
+                <tr style="cursor:pointer;" onclick="document.getElementById('liveMtdSectionFilter').value='${s.section}'; renderLiveMtdTables();" title="এই সেকশন ফিল্টার করতে ক্লিক করুন">
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:left; font-weight:700; color:#0f172a;">${s.section}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 6px;">${s.active_workers} / ${s.total_workers} জন</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right;">৳ ${Math.round(s.monthly_gross).toLocaleString()}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right;">৳ ${Math.round(s.accrued_gross).toLocaleString()}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; color:#b91c1c;">৳ ${Math.round(s.absent_deduction).toLocaleString()}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; font-weight:700; color:#065f46;">৳ ${Math.round(s.earned_net).toLocaleString()}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 6px;">${Number(s.ot_hours || 0).toFixed(1)}h</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; color:#b45309; font-weight:600;">৳ ${Math.round(s.ot_amount).toLocaleString()}</td>
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; font-weight:800; background:#f0fdfa; color:#0f766e;">৳ ${Math.round(s.total_payable).toLocaleString()}</td>
+                </tr>
+            `;
+        });
+        htmlS += `
+            <tr style="background:#e2e8f0; font-weight:800;">
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:left;">সর্বমোট (Total)</td>
+                <td style="border:1px solid #64748b; padding:7px 6px;">${tAct} / ${tTotW} জন</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right;">৳ ${Math.round(tMg).toLocaleString()}</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right;">৳ ${Math.round(tAg).toLocaleString()}</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right; color:#991b1b;">৳ ${Math.round(tDd).toLocaleString()}</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right; color:#065f46;">৳ ${Math.round(tNt).toLocaleString()}</td>
+                <td style="border:1px solid #64748b; padding:7px 6px;">${Number(tOh.toFixed(1))}h</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right; color:#92400e;">৳ ${Math.round(tOa).toLocaleString()}</td>
+                <td style="border:1px solid #64748b; padding:7px 8px; text-align:right; background:#99f6e4; color:#115e59; font-size:12.5px;">৳ ${Math.round(tTp).toLocaleString()}</td>
+            </tr>
+        `;
+        secBody.innerHTML = htmlS;
+    }
+
+    // 2. Render Worker-wise Live MTD Table
+    const tbody = document.getElementById('liveMtdTableBody');
+    const tfoot = document.getElementById('liveMtdTableFoot');
+    if (!tbody) return;
+
+    if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="18" style="padding:20px; color:#64748b; border:1px solid #cbd5e1;">ফিল্টার অনুযায়ী কোনো কর্মী পাওয়া যায়নি।</td></tr>';
+        if (tfoot) tfoot.style.display = 'none';
+        return;
+    }
+
+    const activeMonthLbl = meta.month_str || _getCurrentBdMonthLabel();
+    tbody.innerHTML = filtered.map((r, idx) => {
+        const rowBg = r.is_inactive ? 'background:#fff7ed; color:#64748b;' : (idx % 2 === 1 ? 'background:#f8fafc;' : '');
+        const noteBadge = r.status_note ? `<div style="font-size:9.5px; color:#c2410c; font-weight:600;">${r.status_note}</div>` : '';
+        return `
+            <tr style="${rowBg}">
+                <td style="border:1px solid #cbd5e1; padding:5px 4px;">${idx + 1}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px; font-weight:700;">${r.emp_id}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:left; font-weight:600;">${r.name}${noteBadge}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:left;">${r.designation}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px;">${r.section}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right;">${Math.round(r.gross).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 3px; color:#15803d; font-weight:700;">${r.present_days}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 3px; color:${r.absent_days > 0 ? '#dc2626' : '#64748b'}; font-weight:${r.absent_days > 0 ? '700' : '400'};">${r.absent_days}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 3px; color:#0284c7;">${r.leave_days}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 3px; color:#7c3aed;">${r.holiday_days}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 3px; font-weight:700;">${r.payable_days}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right;">${Math.round(r.accrued_gross).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right; color:${r.absent_deduction > 0 ? '#b91c1c' : '#64748b'};">${Math.round(r.absent_deduction).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:right; font-weight:700; background:#ecfdf5; color:#065f46;">${Math.round(r.earned_net).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 5px;">${r.ot_hours > 0 ? r.ot_hours : '0'}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:right; background:#fffbeb; color:#92400e;">${Math.round(r.ot_amount).toLocaleString()}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:right; font-weight:800; background:#f0fdfa; color:#0f766e;">${Math.round(r.total_payable).toLocaleString()}</td>
+                <td class="no-print" style="border:1px solid #cbd5e1; padding:4px;">
+                    <button type="button" onclick="openIndividualMonthlyAttModal('${r.emp_id}', '${activeMonthLbl}')" style="background:#0284c7; color:white; border:none; border-radius:4px; padding:3px 7px; font-size:10.5px; cursor:pointer; font-weight:600;">👁️ দেখুন</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    if (tfoot) {
+        tfoot.style.display = 'table-footer-group';
+        setT('mtdFootMonthlyGross', Math.round(sMonthlyGross).toLocaleString());
+        setT('mtdFootDaysInfo', `${filtered.length} জন (${meta.as_of_day || 0}/${meta.days_in_month || 31} দিন)`);
+        setT('mtdFootAccruedGross', Math.round(sAccruedGross).toLocaleString());
+        setT('mtdFootDeduction', Math.round(sDed).toLocaleString());
+        setT('mtdFootNet', Math.round(sNet).toLocaleString());
+        setT('mtdFootOtHrs', `${Number(sOtHrs.toFixed(1))}h`);
+        setT('mtdFootOtAmt', Math.round(sOtAmt).toLocaleString());
+        setT('mtdFootGrandTotal', `৳ ${Math.round(sTotal).toLocaleString()}`);
+    }
+}
+
+function exportLiveMtdToExcel() {
+    const dateVal = document.getElementById('liveMtdDateInput')?.value || '';
+    const formulaVal = document.getElementById('liveMtdFormulaSelect')?.value || 'bla_prorata';
+    const secVal = document.getElementById('liveMtdSectionFilter')?.value || '';
+    const params = new URLSearchParams();
+    if (dateVal) params.set('date', dateVal);
+    if (formulaVal) params.set('formula', formulaVal);
+    if (secVal) params.set('section', secVal);
+    window.location.href = `/api/payroll/live-mtd/export-excel?${params.toString()}`;
 }
 
 function syncSalaryMonthTitle(val) {
@@ -3564,8 +3794,10 @@ function printSalarySheetOnly() {
 
     const activeAreaId = (currentPayrollSubTab === 'ot')
         ? 'otSheetPrintArea'
-        : (currentPayrollSubTab === 'summary' ? 'summarySheetPrintArea' : 'salarySheetPrintArea');
-    const allAreas = ['salarySheetPrintArea', 'otSheetPrintArea', 'summarySheetPrintArea'];
+        : (currentPayrollSubTab === 'summary'
+            ? 'summarySheetPrintArea'
+            : (currentPayrollSubTab === 'live_mtd' ? 'liveMtdPrintArea' : 'salarySheetPrintArea'));
+    const allAreas = ['salarySheetPrintArea', 'otSheetPrintArea', 'summarySheetPrintArea', 'liveMtdPrintArea'];
     const hiddenSelectors = allAreas
         .filter(id => id !== activeAreaId)
         .map(id => `body.print-salary-only #${id}`)
@@ -5602,9 +5834,19 @@ function renderDashboard(data) {
     setTxt('dashKpiOtHours', `${Number(curOt.total_ot_hours || 0).toLocaleString()} ঘণ্টা`);
     setTxt('dashKpiOtMeta', `৳ ${Math.round(curOt.total_ot_amount || 0).toLocaleString()} (${curOt.ot_worker_count || 0} জন) • গত মাস: ${Number(prevOt.total_ot_hours || 0).toLocaleString()}h →`);
 
-    setTxt('dashKpiPayTitle', `স্যালারি শিট (${pay.month || 'সর্বশেষ'})`);
-    setTxt('dashKpiPayNet', `৳ ${Math.round(pay.total_payable || 0).toLocaleString()}`);
-    setTxt('dashKpiPayMeta', `নেট: ৳ ${Math.round(pay.total_net || 0).toLocaleString()} + ওটি: ৳ ${Math.round(pay.total_ot_amount || 0).toLocaleString()} →`);
+    const liveMtd = data.live_mtd_payroll || {};
+    const mtdMeta = liveMtd.meta || {};
+    const mtdTot = liveMtd.totals || {};
+    if (mtdTot && mtdTot.total_payable !== undefined) {
+        setTxt('dashKpiPayTitle', `চলতি মাসের লাইভ বেতন (${mtdMeta.month_str || ''} • ১–${toBnNum(mtdMeta.as_of_day || 0)} দিন)`);
+        setTxt('dashKpiPayNet', `৳ ${Math.round(mtdTot.total_payable || 0).toLocaleString()}`);
+        const savedLine = pay.month ? `<div style="margin-top:3px; color:#475569; font-size:11px;">সেভড শিট (${pay.month}): ৳ ${Math.round(pay.total_payable || 0).toLocaleString()}</div>` : '';
+        setHtml('dashKpiPayMeta', `মূল: ৳ ${Math.round(mtdTot.earned_net || 0).toLocaleString()} + ওটি: ৳ ${Math.round(mtdTot.total_ot_amount || 0).toLocaleString()} (${toBnNum(mtdMeta.as_of_day || 0)}/${toBnNum(mtdMeta.days_in_month || 31)} দিন) →${savedLine}`);
+    } else {
+        setTxt('dashKpiPayTitle', `স্যালারি শিট (${pay.month || 'সর্বশেষ'})`);
+        setTxt('dashKpiPayNet', `৳ ${Math.round(pay.total_payable || 0).toLocaleString()}`);
+        setTxt('dashKpiPayMeta', `নেট: ৳ ${Math.round(pay.total_net || 0).toLocaleString()} + ওটি: ৳ ${Math.round(pay.total_ot_amount || 0).toLocaleString()} →`);
+    }
 
     const alertCnt = (alerts.missing_photo?.length || 0) + (alerts.missing_info?.length || 0) + (alerts.unmatched_pins?.length || 0) + (alerts.pending_transfer_ids?.length || 0);
     setTxt('dashKpiAlerts', `${alertCnt} টি`);
@@ -5958,6 +6200,15 @@ function dashGoPayrollSub(subTab) {
             switchPayrollSubTab(subTab);
         }
     }, 150);
+}
+
+function dashGoLiveMtdSalary() {
+    switchMainModule('salary');
+    setTimeout(() => {
+        if (typeof switchPayrollSubTab === 'function') {
+            switchPayrollSubTab('live_mtd');
+        }
+    }, 120);
 }
 
 function dashOpenEmployeeFile(dbId) {
