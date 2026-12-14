@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261214b">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261214c">
 </head>
 <body>
 
@@ -785,7 +785,7 @@
             <!-- TAB 0: MAIN DATA ENTRY FORM (EXCEL PAGE 1 SPREADSHEET LAYOUT) -->
             <div id="tab-0" class="tab-pane no-print-if-hidden">
                 <div class="card-box" style="padding: 20px 24px;">
-                    <div class="card-header flex-between" style="border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px;">
+                    <div class="card-header flex-between no-print" style="border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px;">
                         <div>
                             <h2 style="margin: 0; font-size: 20px; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">
                                 <span>📋</span> নতুন কর্মী এন্ট্রি ফরম (Employee Entry - Page 1)
@@ -814,7 +814,7 @@
                     <form id="masterForm" onsubmit="event.preventDefault(); saveEmployeeData();">
 
                         <!-- TOP BAR: PHOTOS UPLOAD & LIVE SALARY BREAKDOWN -->
-                        <div style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 18px; align-items: center;">
+                        <div class="no-print" style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 18px; align-items: center;">
                             <!-- Worker Photo -->
                             <div style="display: flex; align-items: center; gap: 12px; background: white; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px;">
                                 <div class="photo-preview-frame" style="width: 58px; height: 68px; border: 2px dashed #94a3b8; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #f1f5f9;">
@@ -1430,7 +1430,7 @@
                             </div>
                         </details>
 
-                        <div class="form-actions-bottom" style="margin-top: 25px; text-align: center;">
+                        <div class="form-actions-bottom no-print" style="margin-top: 25px; text-align: center;">
                             <button type="submit" class="btn btn-success btn-lg" style="padding: 12px 35px; font-size: 16px; font-weight: bold; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 12px rgba(22, 163, 74, 0.3);">
                                 <span>💾</span> কর্মচারীর তথ্য ডাটাবেজে সংরক্ষণ করুন
                             </button>
