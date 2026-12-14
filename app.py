@@ -6235,13 +6235,14 @@ def api_leave_management_decision(app_id):
     """, (new_status, approver, reject_reason, now_str, app_id))
 
     recs = None
+    cl_t = sl_t = el_t = None
     if emp_row:
         app_dict = dict(app_row)
         app_dict['approver'] = approver
         if new_status == 'Approved':
-            recs, _, _, _ = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add')
-        elif prev_status == 'Approved':
-            recs, _, _, _ = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='remove')
+            recs, cl_t, sl_t, el_t = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='add')
+        else:
+            recs, cl_t, sl_t, el_t = _sync_leave_app_to_employee(conn, emp_row, app_dict, action='remove')
 
     conn.commit()
     conn.close()
@@ -6261,6 +6262,9 @@ def api_leave_management_decision(app_id):
         'emp_db_id': emp_row['id'] if emp_row else app_row['emp_db_id'],
         'emp_id_en': app_row['emp_id_en'],
         'leave_records': recs,
+        'leave_cl_taken': cl_t,
+        'leave_sl_taken': sl_t,
+        'leave_el_taken': el_t,
         'message': msg
     })
 
@@ -6274,19 +6278,33 @@ def api_leave_management_delete(app_id):
         conn.close()
         return jsonify({'success': False, 'message': 'ছুটির রেকর্ড পাওয়া যায়নি।'}), 404
 
-    if app_row['status'] == 'Approved':
-        emp_row = conn.execute("""
-            SELECT id, emp_id_en, name_bn, name_en, leave_records,
-                   leave_cl_taken, leave_sl_taken, leave_el_taken
-            FROM employees WHERE emp_id_en = ? OR id = ?
-        """, (app_row['emp_id_en'], app_row['emp_db_id'])).fetchone()
-        if emp_row:
-            _sync_leave_app_to_employee(conn, emp_row, dict(app_row), action='remove')
+    emp_row = conn.execute("""
+        SELECT id, emp_id_en, name_bn, name_en, leave_records,
+               leave_cl_taken, leave_sl_taken, leave_el_taken
+        FROM employees WHERE emp_id_en = ? OR id = ?
+    """, (app_row['emp_id_en'], app_row['emp_db_id'])).fetchone()
 
     conn.execute("DELETE FROM leave_applications WHERE id = ?", (app_id,))
+
+    recs = None
+    cl_t = sl_t = el_t = None
+    if emp_row:
+        # Always remove from employees.leave_records regardless of status so Form 08 Register never keeps deleted leaves
+        recs, cl_t, sl_t, el_t = _sync_leave_app_to_employee(conn, emp_row, dict(app_row), action='remove')
+
     conn.commit()
     conn.close()
-    return jsonify({'success': True, 'message': '🗑️ ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলা হয়েছে এবং রেজিস্টার আপডেট হয়েছে।'})
+    return jsonify({
+        'success': True,
+        'app_id': app_id,
+        'emp_db_id': emp_row['id'] if emp_row else app_row['emp_db_id'],
+        'emp_id_en': app_row['emp_id_en'],
+        'leave_records': recs,
+        'leave_cl_taken': cl_t,
+        'leave_sl_taken': sl_t,
+        'leave_el_taken': el_t,
+        'message': '🗑️ ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলা হয়েছে এবং ফর্ম ০৮ ছুটি রেজিস্টার থেকেও সরানো হয়েছে।'
+    })
 
 
 # =====================================================================

@@ -1895,20 +1895,10 @@ async function saveLeaveAppToEmployee(mode = 'Approved') {
         });
         const data = await res.json();
         if (data.success) {
-            if (Array.isArray(data.leave_records)) {
-                currentLeaveRecords = data.leave_records;
-                renderLeaveModule();
-            }
-            const clEl = document.getElementById('leave_cl_taken');
-            const slEl = document.getElementById('leave_sl_taken');
-            const elEl = document.getElementById('leave_el_taken');
-            if (clEl && data.leave_cl_taken !== undefined) clEl.value = data.leave_cl_taken;
-            if (slEl && data.leave_sl_taken !== undefined) slEl.value = data.leave_sl_taken;
-            if (elEl && data.leave_el_taken !== undefined) elEl.value = data.leave_el_taken;
             if (data.entitlement) {
                 currentLeaveEntitlement = data.entitlement;
             }
-            updateAllDocumentsFromForm();
+            _syncEmployeeLeaveCache(data);
             // Refresh dashboard/badges silently in background
             refreshLeaveBadgesSilent();
             alert(data.message);
@@ -6754,13 +6744,7 @@ async function submitLeaveHubApplication(mode = 'Approved') {
         });
         const data = await res.json();
         if (data.success) {
-            // If this employee is currently loaded in Personal File, sync Form 08 Register immediately
-            const curEmpId = (document.getElementById('emp_id_en')?.value || '').trim();
-            if (curEmpId && curEmpId === String(data.emp_id_en) && Array.isArray(data.leave_records)) {
-                currentLeaveRecords = data.leave_records;
-                renderLeaveModule();
-                updateAllDocumentsFromForm();
-            }
+            _syncEmployeeLeaveCache(data);
             const rEl = document.getElementById('lmReason');
             if (rEl) rEl.value = '';
             alert(data.message);
@@ -6773,6 +6757,42 @@ async function submitLeaveHubApplication(mode = 'Approved') {
         }
     } catch (e) {
         alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+function _syncEmployeeLeaveCache(data) {
+    if (!data || !Array.isArray(data.leave_records)) return;
+    const empDbId = data.emp_db_id;
+    const empIdEn = String(data.emp_id_en || '').trim();
+    const recsJson = JSON.stringify(data.leave_records);
+
+    // 1. Update cached allEmployees array so selecting this employee anywhere always has fresh leave_records
+    if (Array.isArray(allEmployees)) {
+        const target = allEmployees.find(e => (empDbId && e.id === empDbId) || (empIdEn && String(e.emp_id_en) === empIdEn));
+        if (target) {
+            target.leave_records = recsJson;
+            if (data.leave_cl_taken !== undefined && data.leave_cl_taken !== null) target.leave_cl_taken = String(data.leave_cl_taken);
+            if (data.leave_sl_taken !== undefined && data.leave_sl_taken !== null) target.leave_sl_taken = String(data.leave_sl_taken);
+            if (data.leave_el_taken !== undefined && data.leave_el_taken !== null) target.leave_el_taken = String(data.leave_el_taken);
+        }
+    }
+
+    // 2. If this employee is currently open in Personal File / Form 08 Register, refresh immediately!
+    const curEmpId = (document.getElementById('emp_id_en')?.value || '').trim();
+    if ((curEmpId && curEmpId === empIdEn) || (currentEmployee && empDbId && currentEmployee.id === empDbId)) {
+        currentLeaveRecords = data.leave_records;
+        if (currentEmployee) currentEmployee.leave_records = recsJson;
+        const clEl = document.getElementById('leave_cl_taken');
+        const slEl = document.getElementById('leave_sl_taken');
+        const elEl = document.getElementById('leave_el_taken');
+        if (clEl && data.leave_cl_taken !== undefined && data.leave_cl_taken !== null) clEl.value = data.leave_cl_taken;
+        if (slEl && data.leave_sl_taken !== undefined && data.leave_sl_taken !== null) slEl.value = data.leave_sl_taken;
+        if (elEl && data.leave_el_taken !== undefined && data.leave_el_taken !== null) elEl.value = data.leave_el_taken;
+        if (typeof renderLeaveModule === 'function') renderLeaveModule();
+        if (typeof updateAllDocumentsFromForm === 'function') updateAllDocumentsFromForm();
+        if (typeof fetchEmployeeLeaveEntitlement === 'function') {
+            fetchEmployeeLeaveEntitlement(true);
+        }
     }
 }
 
@@ -6792,14 +6812,10 @@ async function decideLeaveApplication(appId, action) {
         });
         const data = await res.json();
         if (data.success) {
-            const curEmpId = (document.getElementById('emp_id_en')?.value || '').trim();
-            if (curEmpId && curEmpId === String(data.emp_id_en) && Array.isArray(data.leave_records)) {
-                currentLeaveRecords = data.leave_records;
-                renderLeaveModule();
-                updateAllDocumentsFromForm();
-            }
+            _syncEmployeeLeaveCache(data);
             alert(data.message);
             await loadLeaveManagement(true);
+            await onLmEmployeeChange();
         } else {
             alert(`⚠️ ${data.message || 'আপডেট করা যায়নি।'}`);
         }
@@ -6809,13 +6825,15 @@ async function decideLeaveApplication(appId, action) {
 }
 
 async function deleteLeaveApplication(appId) {
-    if (!confirm('আপনি কি এই ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলতে চান? (অনুমোদিত থাকলে ফর্ম ০৮ রেজিস্টার থেকেও মুছে যাবে)')) return;
+    if (!confirm('আপনি কি এই ছুটির রেকর্ড স্থায়ীভাবে মুছে ফেলতে চান? (ফর্ম ০৮ ছুটি রেজিস্টার থেকেও এটি মুছে যাবে)')) return;
     try {
         const res = await fetch(`/api/leave-management/applications/${appId}`, { method: 'DELETE' });
         const data = await res.json();
         if (data.success) {
+            _syncEmployeeLeaveCache(data);
             alert(data.message);
             await loadLeaveManagement(true);
+            await onLmEmployeeChange();
         } else {
             alert(`⚠️ ${data.message || 'মুছা যায়নি।'}`);
         }
