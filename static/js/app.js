@@ -4164,14 +4164,19 @@ function openManualAttModal(cardNo) {
     // Populate employee dropdown
     const empSel = document.getElementById('man_emp_id');
     if (empSel) {
-        const list = (currentDailyAttRecords && currentDailyAttRecords.length > 0)
-            ? currentDailyAttRecords.map(r => ({ id: r.card_no, name: r.name, sec: r.section }))
-            : (allEmployees || []).map(e => ({ id: e.emp_id_en, name: e.name_bn || e.name_en, sec: e.section_en }));
+        const list = (allEmployees && allEmployees.length > 0)
+            ? allEmployees.map(e => ({ id: e.emp_id_en, name: e.name_bn || e.name_en, sec: e.section_en || e.section_bn }))
+            : (currentDailyAttRecords || []).map(r => ({ id: r.card_no, name: r.name, sec: r.section }));
         empSel.innerHTML = list.map(e => `<option value="${e.id}">${e.id} — ${e.name} (${e.sec || ''})</option>`).join('');
     }
 
     const modeEl = document.getElementById('man_mode');
     if (modeEl) modeEl.value = 'single';
+    const rangeChk = document.getElementById('man_is_range');
+    if (rangeChk) rangeChk.checked = false;
+    const endDateEl = document.getElementById('man_end_date');
+    if (endDateEl) endDateEl.value = curDate;
+    onManualRangeToggle();
     onManualAttModeChange();
 
     const delBtn = document.getElementById('btnDeleteManualAtt');
@@ -4232,16 +4237,62 @@ function onManualAttModeChange() {
     if (delBtn && mode === 'section') delBtn.style.display = 'none';
 }
 
+function onManualRangeToggle() {
+    const isRange = document.getElementById('man_is_range')?.checked || false;
+    const wrap = document.getElementById('man_range_wrap');
+    const lbl = document.getElementById('man_date_label');
+    const delBtn = document.getElementById('btnDeleteManualAtt');
+    const endEl = document.getElementById('man_end_date');
+    const startVal = document.getElementById('man_date')?.value || '';
+    if (wrap) wrap.style.display = isRange ? 'block' : 'none';
+    if (lbl) lbl.textContent = isRange ? '📅 শুরুর তারিখ (From Date):' : '📅 তারিখ (Date):';
+    if (isRange && endEl && (!endEl.value || endEl.value < startVal)) {
+        endEl.value = startVal;
+    }
+    if (isRange && delBtn) delBtn.style.display = 'none';
+    updateManualRangeSummary();
+}
+
+function updateManualRangeSummary() {
+    const isRange = document.getElementById('man_is_range')?.checked || false;
+    const box = document.getElementById('man_range_summary');
+    if (!isRange || !box) return;
+    const f = document.getElementById('man_date')?.value || '';
+    const t = document.getElementById('man_end_date')?.value || f;
+    const skipFri = document.getElementById('man_skip_fridays')?.checked || false;
+    if (!f || !t || t < f) {
+        box.innerText = '⚠️ শেষ তারিখ শুরুর তারিখের আগে হতে পারবে না';
+        return;
+    }
+    const d1 = new Date(f + 'T00:00:00');
+    const d2 = new Date(t + 'T00:00:00');
+    let total = 0, fri = 0;
+    const cur = new Date(d1);
+    while (cur <= d2 && total < 100) {
+        total++;
+        if (cur.getDay() === 5) fri++;
+        cur.setDate(cur.getDate() + 1);
+    }
+    const workDays = skipFri ? (total - fri) : total;
+    box.innerText = `📆 মোট ${toBnNum(total)} দিন (${skipFri ? `শুক্রবার ${toBnNum(fri)} দিন বাদে ≈ ${toBnNum(workDays)} কর্মদিবস` : 'শুক্রবারসহ'})`;
+}
+
 function onManualDateChange() {
     const dVal = document.getElementById('man_date')?.value;
     const banner = document.getElementById('man_friday_banner');
     const friChk = document.getElementById('man_is_friday');
+    const isRange = document.getElementById('man_is_range')?.checked || false;
     if (!dVal) return;
     const parts = dVal.split('-').map(Number);
     const dt = new Date(parts[0], parts[1] - 1, parts[2]);
     const isFri = (dt.getDay() === 5); // Friday
-    if (banner) banner.style.display = isFri ? 'block' : 'none';
-    if (friChk) friChk.checked = isFri;
+    if (banner) banner.style.display = (!isRange && isFri) ? 'block' : 'none';
+    if (friChk && !isRange) friChk.checked = isFri;
+    const endEl = document.getElementById('man_end_date');
+    if (isRange && endEl && (!endEl.value || endEl.value < dVal)) {
+        endEl.value = dVal;
+    }
+    updateManualRangeSummary();
 }
 
 function onManualShiftChange() {
@@ -4261,6 +4312,8 @@ async function saveManualAttendance(e) {
     e.preventDefault();
     const mode = document.getElementById('man_mode')?.value || 'single';
     const att_date = document.getElementById('man_date')?.value || '';
+    const is_range = document.getElementById('man_is_range')?.checked || false;
+    const att_end_date = is_range ? (document.getElementById('man_end_date')?.value || att_date) : '';
     const shift_type = document.getElementById('man_shift')?.value || 'Day';
     const in_time = document.getElementById('man_in_time')?.value || '';
     const out_time = document.getElementById('man_out_time')?.value || '';
@@ -4268,7 +4321,18 @@ async function saveManualAttendance(e) {
     const ot_hours_override = document.getElementById('man_ot_override')?.value ?? '';
     const note = document.getElementById('man_note')?.value || '';
 
+    if (is_range && att_end_date && att_end_date < att_date) {
+        alert('⚠️ শেষ তারিখ শুরুর তারিখের আগে হতে পারবে না।');
+        return;
+    }
+
     const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note };
+    if (is_range && att_end_date) {
+        payload.att_end_date = att_end_date;
+        payload.skip_fridays = document.getElementById('man_skip_fridays')?.checked ?? true;
+        payload.skip_holidays = document.getElementById('man_skip_holidays')?.checked ?? true;
+        payload.skip_existing_punches = document.getElementById('man_skip_existing')?.checked ?? true;
+    }
     if (mode === 'section') {
         payload.section = document.getElementById('man_section')?.value || '';
     } else {
@@ -4285,7 +4349,24 @@ async function saveManualAttendance(e) {
         if (data.success) {
             alert(`✅ ${data.message}`);
             closeManualAttModal();
-            await loadDailyAttendance(att_date);
+            // Refresh whichever view is active so the saved manual entry appears immediately!
+            if (currentTabIndex === 18 && typeof loadDashboard === 'function') {
+                loadDashboard(true);
+            } else if (currentTabIndex === 15) {
+                const viewMonthly = document.getElementById('attSubMonthlyView');
+                if (viewMonthly && viewMonthly.style.display !== 'none') {
+                    await loadMonthlyAttendance();
+                } else {
+                    await loadDailyAttendance(att_date);
+                }
+            } else {
+                await loadDailyAttendance(att_date);
+            }
+            const indivModal = document.getElementById('individualMonthlyAttModal');
+            if (indivModal && indivModal.style.display !== 'none' && currentIndividualCard) {
+                const savedMonth = _isoToMonthLabel(att_date) || currentIndividualMonth;
+                await openIndividualMonthlyAttModal(currentIndividualCard, savedMonth);
+            }
         } else {
             alert(`⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
         }
@@ -4433,10 +4514,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 // 15. MONTHLY ATTENDANCE MATRIX & INDIVIDUAL LOGS & PAYROLL SYNC
 // ---------------------------------------------------------------------
 
+function _getCurrentBdMonthLabel() {
+    const dt = new Date(Date.now() + 6 * 3600 * 1000);
+    return dt.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+function _isoToMonthLabel(isoStr) {
+    if (!isoStr) return '';
+    const parts = String(isoStr).split('-');
+    if (parts.length !== 3) return '';
+    const dt = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    if (isNaN(dt.getTime())) return '';
+    return dt.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+
 let currentMonthlyAttRecords = [];
-let currentMonthlyAttMonth = 'October 2026';
+let currentMonthlyAttMonth = _getCurrentBdMonthLabel();
 let currentIndividualCard = null;
-let currentIndividualMonth = 'October 2026';
+let currentIndividualMonth = _getCurrentBdMonthLabel();
 let currentIndividualData = null;
 
 function getActiveMonthForAction(monthParam) {
@@ -4448,20 +4543,28 @@ function getActiveMonthForAction(monthParam) {
         const pSel = document.getElementById('payrollMonthSelect');
         if (pSel && pSel.value) return pSel.value;
     }
-    // 2. If on Tab 15 (Attendance)
+    // 2. If on Tab 15 (Attendance) — respect whichever sub-tab is actually visible!
     if (currentTabIndex === 15) {
+        const viewDaily = document.getElementById('attSubDailyView');
+        const viewMonthly = document.getElementById('attSubMonthlyView');
+        const viewOT = document.getElementById('attSubOTView');
+        if (viewOT && viewOT.style.display !== 'none') {
+            const otSel = document.getElementById('otSubMonthSelect');
+            if (otSel && otSel.value) return otSel.value;
+        }
+        if (viewMonthly && viewMonthly.style.display !== 'none') {
+            const mSel = document.getElementById('monthlyAttMonthSelect');
+            if (mSel && mSel.value) return mSel.value;
+        }
+        if (!viewDaily || viewDaily.style.display !== 'none') {
+            const dInput = document.getElementById('dailyAttDateInput');
+            const derived = _isoToMonthLabel(dInput && dInput.value);
+            if (derived) return derived;
+        }
         const mSel = document.getElementById('monthlyAttMonthSelect');
         if (mSel && mSel.value) return mSel.value;
-        const dInput = document.getElementById('dailyAttDateInput');
-        if (dInput && dInput.value) {
-            const parts = dInput.value.split('-');
-            if (parts.length === 3) {
-                const dt = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-                return dt.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-            }
-        }
     }
-    return currentMonthlyAttMonth || 'October 2026';
+    return currentMonthlyAttMonth || _getCurrentBdMonthLabel();
 }
 
 function switchAttSubTab(tabName) {

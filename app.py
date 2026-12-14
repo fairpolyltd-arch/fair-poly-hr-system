@@ -2300,18 +2300,26 @@ def api_manual_attendance():
         data = request.json or {}
         emp_id = str(data.get('emp_id') or request.args.get('emp_id', '')).strip()
         att_date = str(data.get('att_date') or request.args.get('att_date', '')).strip()
+        att_end_date = str(data.get('att_end_date') or request.args.get('att_end_date', '')).strip()
         if not emp_id or not att_date:
             conn.close()
             return jsonify({'success': False, 'message': 'emp_id এবং att_date প্রয়োজন।'}), 400
+        if att_end_date and att_end_date >= att_date:
+            cur.execute("DELETE FROM manual_attendance WHERE emp_id = ? AND att_date >= ? AND att_date <= ?", (emp_id, att_date, att_end_date))
+            deleted = cur.rowcount
+            conn.commit()
+            conn.close()
+            return jsonify({'success': True, 'deleted': deleted, 'message': f'আইডি {emp_id} ({att_date} থেকে {att_end_date}) এর মোট {deleted} দিনের ম্যানুয়াল এন্ট্রি মুছে ফেলা হয়েছে।'})
         cur.execute("DELETE FROM manual_attendance WHERE emp_id = ? AND att_date = ?", (emp_id, att_date))
         deleted = cur.rowcount
         conn.commit()
         conn.close()
         return jsonify({'success': True, 'deleted': deleted, 'message': f'আইডি {emp_id} ({att_date}) এর ম্যানুয়াল এন্ট্রি মুছে ফেলা হয়েছে।'})
 
-    # POST: save single or bulk (section / emp_ids) manual attendance / Friday duty
+    # POST: save single-day, multi-day range (e.g. new worker 15-20 days), or bulk (section / emp_ids) manual attendance / Friday duty
     data = request.json or {}
     att_date = str(data.get('att_date', '')).strip()
+    att_end_date = str(data.get('att_end_date') or data.get('to_date') or '').strip()
     shift_type = str(data.get('shift_type', 'Day')).strip()
     if shift_type not in ('Day', 'Night'):
         shift_type = 'Day'
@@ -2323,12 +2331,33 @@ def api_manual_attendance():
         conn.close()
         return jsonify({'success': False, 'message': 'তারিখ নির্বাচন করুন।'}), 400
     try:
-        dt_obj = datetime.strptime(att_date, '%Y-%m-%d').date()
+        dt_start = datetime.strptime(att_date, '%Y-%m-%d').date()
     except Exception:
         conn.close()
         return jsonify({'success': False, 'message': 'তারিখের ফরম্যাট সঠিক নয় (YYYY-MM-DD)।'}), 400
 
-    is_friday_duty = 1 if (data.get('is_friday_duty') or dt_obj.weekday() == 4) else 0
+    dt_end = dt_start
+    is_range = False
+    if att_end_date:
+        try:
+            dt_end = datetime.strptime(att_end_date, '%Y-%m-%d').date()
+            if dt_end < dt_start:
+                dt_end = dt_start
+            is_range = (dt_end > dt_start)
+        except Exception:
+            conn.close()
+            return jsonify({'success': False, 'message': 'শেষ তারিখের ফরম্যাট সঠিক নয় (YYYY-MM-DD)।'}), 400
+
+    total_span = (dt_end - dt_start).days + 1
+    if total_span > 62:
+        conn.close()
+        return jsonify({'success': False, 'message': 'একবারে সর্বোচ্চ ৬২ দিন (২ মাস) পর্যন্ত রেঞ্জ দেওয়া যাবে।'}), 400
+
+    skip_fridays = bool(data.get('skip_fridays', is_range)) if is_range else False
+    skip_holidays = bool(data.get('skip_holidays', is_range)) if is_range else False
+    skip_existing_punches = bool(data.get('skip_existing_punches', False)) if is_range else False
+    explicit_friday_flag = bool(data.get('is_friday_duty', False))
+
     ot_raw = data.get('ot_hours_override', '')
     ot_override = None
     if ot_raw is not None and str(ot_raw).strip() != '':
@@ -2356,28 +2385,91 @@ def api_manual_attendance():
         conn.close()
         return jsonify({'success': False, 'message': 'কমপক্ষে একজন কর্মী বা সেকশন নির্বাচন করুন।'}), 400
 
-    for eid in target_ids:
-        cur.execute('''
-            INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(emp_id, att_date) DO UPDATE SET
-                shift_type = excluded.shift_type,
-                in_time = excluded.in_time,
-                out_time = excluded.out_time,
-                is_friday_duty = excluded.is_friday_duty,
-                ot_hours_override = excluded.ot_hours_override,
-                note = excluded.note,
-                updated_at = CURRENT_TIMESTAMP
-        ''', (eid, att_date, shift_type, in_time, out_time, is_friday_duty, ot_override, note))
+    hmap = _get_active_holidays_map(conn) if skip_holidays else {}
+
+    # Optional: lookup existing biometric punch dates in range so we don't overwrite real punches if requested
+    existing_punch_pairs = set()
+    if skip_existing_punches and target_ids:
+        start_iso = dt_start.strftime('%Y-%m-%d')
+        end_iso = dt_end.strftime('%Y-%m-%d')
+        try:
+            for pr in cur.execute("""
+                SELECT DISTINCT TRIM(emp_id) AS eid, substr(punch_time, 1, 10) AS pdate
+                FROM biometric_punches
+                WHERE substr(punch_time, 1, 10) >= ? AND substr(punch_time, 1, 10) <= ?
+            """, (start_iso, end_iso)).fetchall():
+                existing_punch_pairs.add((str(pr['eid']).strip(), str(pr['pdate']).strip()))
+        except Exception:
+            pass
+
+    saved_entries = 0
+    saved_dates_set = set()
+    skipped_fri_days = 0
+    skipped_hol_days = 0
+    skipped_punch_entries = 0
+
+    cur_d = dt_start
+    while cur_d <= dt_end:
+        d_iso = cur_d.strftime('%Y-%m-%d')
+        is_fri = (cur_d.weekday() == 4)
+        if skip_fridays and is_fri:
+            skipped_fri_days += 1
+            cur_d += timedelta(days=1)
+            continue
+        if skip_holidays and (cur_d in hmap):
+            skipped_hol_days += 1
+            cur_d += timedelta(days=1)
+            continue
+
+        row_is_fri_duty = 1 if (is_fri or (not is_range and explicit_friday_flag)) else 0
+        for eid in target_ids:
+            if skip_existing_punches and (eid, d_iso) in existing_punch_pairs:
+                skipped_punch_entries += 1
+                continue
+            cur.execute('''
+                INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(emp_id, att_date) DO UPDATE SET
+                    shift_type = excluded.shift_type,
+                    in_time = excluded.in_time,
+                    out_time = excluded.out_time,
+                    is_friday_duty = excluded.is_friday_duty,
+                    ot_hours_override = excluded.ot_hours_override,
+                    note = excluded.note,
+                    updated_at = CURRENT_TIMESTAMP
+            ''', (eid, d_iso, shift_type, in_time, out_time, row_is_fri_duty, ot_override, note))
+            saved_entries += 1
+            saved_dates_set.add(d_iso)
+        cur_d += timedelta(days=1)
 
     conn.commit()
     conn.close()
-    duty_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)' if is_friday_duty else 'ম্যানুয়াল ইন/আউট'
+
+    if is_range:
+        skip_parts = []
+        if skipped_fri_days:
+            skip_parts.append(f'শুক্রবার {_to_bn_digits(skipped_fri_days)} দিন')
+        if skipped_hol_days:
+            skip_parts.append(f'হলিডে {_to_bn_digits(skipped_hol_days)} দিন')
+        if skipped_punch_entries:
+            skip_parts.append(f'আগের পাঞ্চ {_to_bn_digits(skipped_punch_entries)} টি')
+        skip_note = f' ({", ".join(skip_parts)} বাদ দেওয়া হয়েছে)' if skip_parts else ''
+        msg = f'{_iso_to_bn_date(att_date)} থেকে {_iso_to_bn_date(att_end_date)} পর্যন্ত {len(target_ids)} জন কর্মীর মোট {len(saved_dates_set)} দিনের ({saved_entries} টি) ম্যানুয়াল হাজিরা সফলভাবে সেভ হয়েছে!{skip_note}'
+    else:
+        duty_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)' if (dt_start.weekday() == 4 or explicit_friday_flag) else 'ম্যানুয়াল ইন/আউট'
+        msg = f'{att_date} তারিখে মোট {len(target_ids)} জন কর্মীর {duty_lbl} সফলভাবে সংরক্ষিত হয়েছে!'
+
     return jsonify({
         'success': True,
-        'count': len(target_ids),
+        'count': saved_entries,
+        'worker_count': len(target_ids),
+        'days_saved': len(saved_dates_set),
+        'skipped_fridays': skipped_fri_days,
+        'skipped_holidays': skipped_hol_days,
+        'skipped_punches': skipped_punch_entries,
         'att_date': att_date,
-        'message': f'{att_date} তারিখে মোট {len(target_ids)} জন কর্মীর {duty_lbl} সফলভাবে সংরক্ষিত হয়েছে!'
+        'att_end_date': dt_end.strftime('%Y-%m-%d'),
+        'message': msg
     })
 
 @app.route('/api/import-usb-punches', methods=['POST'])
