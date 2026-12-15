@@ -2850,6 +2850,8 @@ def is_head_office_staff(card='', section='', designation=''):
     card_s = str(card or '').strip()
     sec_l = str(section or '').lower().strip()
     desig_l = str(designation or '').lower().strip()
+    if 'factory' in sec_l:
+        return False
     if card_s in ho_cards:
         return True
     if 'head office' in sec_l or 'office' in sec_l:
@@ -3200,25 +3202,10 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             'day_punches': 0
         }
 
-    if is_ho:
-        ho_ongoing = is_today and now_dt.time() < datetime_time(18, 0)
-        return {
-            'shift': 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)',
-            'shift_type': 'Day',
-            'shift_badge': '🏢 অফিস (৯টা–৬টা)',
-            'in_time': '09:00 AM',
-            'out_time': '—' if ho_ongoing else '06:00 PM',
-            'duration': 'অফিস চলমান' if ho_ongoing else '৯ ঘণ্টা (অফিস সময়)',
-            'ot_hours': 0,
-            'punch_count': 0,
-            'status': 'Present',
-            'status_bn': 'অফিস স্টাফ (হাজিরা)',
-            'weekly_shift': 'Day',
-            'day_punches': 0
-        }
-
+    # No biometric punch, no manual entry, no approved leave -> strictly Absent for everyone
+    # (No automatic punch-free attendance for Head Office or Factory Staff)
     return {
-        'shift': '-',
+        'shift': 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)' if is_ho else '-',
         'shift_type': '-',
         'shift_badge': '-',
         'in_time': '-',
@@ -4203,7 +4190,7 @@ def _calc_live_mtd_payroll(year, month, up_to_day=None, formula='bla_prorata',
             earned_net = 0.0
             is_inactive = True
             status_note = 'যোগদান হয়নি'
-        elif p_cnt == 0 and l_cnt == 0 and not is_ho and night_pend_cnt == 0:
+        elif p_cnt == 0 and l_cnt == 0 and night_pend_cnt == 0:
             # No presence or leave in the elapsed period -> don't pay unpaid Fridays/allowances
             payable_days = 0
             absent_deduction = accrued_gross
