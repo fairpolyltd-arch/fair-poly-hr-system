@@ -2844,13 +2844,31 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
         _cache[week_sat] = result
     return result
 
+def is_head_office_staff(card='', section='', designation=''):
+    """Unified check for Head Office / Office Staff whose office hours start at 09:00 AM (09:00 AM - 06:00 PM)."""
+    ho_cards = {'112', '113', '114', '116', '117', '118', '119', '121', '1421', '1502', '1584', '1599', '1697'}
+    card_s = str(card or '').strip()
+    sec_l = str(section or '').lower().strip()
+    desig_l = str(designation or '').lower().strip()
+    if card_s in ho_cards:
+        return True
+    if 'head office' in sec_l or 'office' in sec_l:
+        return True
+    if 'manager' in desig_l or 'executive' in desig_l:
+        return True
+    return False
+
+
 def evaluate_worker_day(card, cur_date, all_punches, section='', designation='', is_ho=False, leave_dates=None, week_cache=None, manual_rec=None):
     """
     Unified daily shift & In/Out/OT evaluator shared by Daily Attendance, Monthly Attendance, and Payroll Sync.
     Priority: manual_attendance override (including Friday Duty) -> weekly rotating Day/Night biometric punches -> HO/Leave/Absent.
+    Head Office / Office Staff shift: 09:00 AM - 06:00 PM (grace until 09:15 AM).
+    Factory / Production Day shift: 08:00 AM - 05:00 PM (grace until 08:15 AM); Night shift: 08:00 PM - 05:00 AM.
     """
     if leave_dates is None:
         leave_dates = {}
+    is_ho = bool(is_ho) or is_head_office_staff(card, section, designation)
     no_ot = is_ho or is_exempt_from_ot(section, designation, card)
     MIN_OUT_GAP_SEC = 1800  # 30 mins minimum gap to ignore accidental gate double-punches
     now_dt = bd_now()
@@ -2907,6 +2925,8 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
         if not m_is_fri and in_dt:
             if m_shift == 'Night':
                 is_late = in_dt.time() > datetime_time(20, 15)
+            elif is_ho:
+                is_late = in_dt.time() > datetime_time(9, 15)
             else:
                 is_late = in_dt.time() > datetime_time(8, 15)
 
@@ -2914,6 +2934,10 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             status_bn = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
             shift_badge = '📅 শুক্রবার ডিউটি'
             shift_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
+        elif is_ho and m_shift != 'Night':
+            status_bn = 'বিলম্ব (ম্যানুয়াল)' if is_late else 'উপস্থিত (ম্যানুয়াল)'
+            shift_badge = '🏢 অফিস (৯টা–৬টা)'
+            shift_lbl = 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)'
         else:
             status_bn = 'বিলম্ব (ম্যানুয়াল)' if is_late else 'উপস্থিত (ম্যানুয়াল)'
             shift_badge = '🌙 নাইট শিফট' if m_shift == 'Night' else '☀️ ডে শিফট'
@@ -3081,14 +3105,17 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             }
 
     else:
-        # ☀️ DAY SHIFT (08:00 AM - 05:00 PM, grace until 08:15 AM)
+        # ☀️ DAY SHIFT (Factory: 08:00 AM - 05:00 PM, grace 08:15 AM | Head Office: 09:00 AM - 06:00 PM, grace 09:15 AM)
         day_in = [p for p in t_pts if datetime_time(5, 0) <= p.time() <= datetime_time(15, 0)]
         late_out_only = [p for p in t_pts if p.time() > datetime_time(15, 0)]
+        day_shift_lbl = 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)' if is_ho else 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)'
+        day_shift_badge = '🏢 অফিস (৯টা–৬টা)' if is_ho else '☀️ ডে শিফট'
+        day_late_cutoff = datetime_time(9, 15) if is_ho else datetime_time(8, 15)
 
         if day_in:
             in_dt = day_in[0]
             out_cand = [p for p in t_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
-            is_late = in_dt.time() > datetime_time(8, 15)
+            is_late = in_dt.time() > day_late_cutoff
 
             ot = 0
             if out_cand:
@@ -3103,12 +3130,12 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                         ot = calc_ot_hours(extra)
             else:
                 out_str = '—'
-                dur_str = 'চলমান (আউট পাঞ্চ বাকি)' if is_today else 'আউট পাঞ্চ নেই'
+                dur_str = 'অফিস চলমান' if (is_ho and is_today) else ('চলমান (আউট পাঞ্চ বাকি)' if is_today else 'আউট পাঞ্চ নেই')
 
             return {
-                'shift': 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)',
+                'shift': day_shift_lbl,
                 'shift_type': 'Day',
-                'shift_badge': '☀️ ডে শিফট',
+                'shift_badge': day_shift_badge,
                 'in_time': fmt_ampm(in_dt),
                 'out_time': out_str,
                 'duration': dur_str,
@@ -3124,9 +3151,9 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             # Day-shift worker missed morning In punch, only punched Out in afternoon/evening
             out_dt = late_out_only[-1]
             return {
-                'shift': 'ডে শিফট (০৮:০০ AM - ০৫:০০ PM)',
+                'shift': day_shift_lbl,
                 'shift_type': 'Day',
-                'shift_badge': '☀️ ডে শিফট',
+                'shift_badge': day_shift_badge,
                 'in_time': '—',
                 'out_time': fmt_ampm(out_dt),
                 'duration': 'ইন পাঞ্চ নেই',
@@ -3174,13 +3201,13 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
         }
 
     if is_ho:
-        ho_ongoing = is_today and now_dt.time() < datetime_time(17, 0)
+        ho_ongoing = is_today and now_dt.time() < datetime_time(18, 0)
         return {
-            'shift': 'অফিস শিফট (০৮:০০ AM - ০৫:০০ PM)',
+            'shift': 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)',
             'shift_type': 'Day',
-            'shift_badge': '🏢 অফিস',
-            'in_time': '08:00 AM',
-            'out_time': '—' if ho_ongoing else '05:00 PM',
+            'shift_badge': '🏢 অফিস (৯টা–৬টা)',
+            'in_time': '09:00 AM',
+            'out_time': '—' if ho_ongoing else '06:00 PM',
             'duration': 'অফিস চলমান' if ho_ongoing else '৯ ঘণ্টা (অফিস সময়)',
             'ot_hours': 0,
             'punch_count': 0,

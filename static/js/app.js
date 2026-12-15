@@ -4427,24 +4427,29 @@ function openManualAttModal(cardNo) {
     const otEl = document.getElementById('man_ot_override');
     const noteEl = document.getElementById('man_note');
 
+    const selEmpObj = (allEmployees || []).find(e => String(e.emp_id_en || '').trim() === String(cardNo || '').trim());
+    const isHoEmp = selEmpObj && /office/i.test(selEmpObj.section_en || '');
+    const defDayIn = isHoEmp ? '09:00' : '08:00';
+    const defDayOut = isHoEmp ? '18:00' : '17:00';
+
     if (existingRec && existingRec.is_manual) {
         if (shiftEl) shiftEl.value = existingRec.shift_type === 'Night' ? 'Night' : 'Day';
-        if (inEl) inEl.value = existingRec.manual_in_raw || _ampmTo24h(existingRec.in_time) || '08:00';
-        if (outEl) outEl.value = existingRec.manual_out_raw || _ampmTo24h(existingRec.out_time) || '17:00';
+        if (inEl) inEl.value = existingRec.manual_in_raw || _ampmTo24h(existingRec.in_time) || defDayIn;
+        if (outEl) outEl.value = existingRec.manual_out_raw || _ampmTo24h(existingRec.out_time) || defDayOut;
         if (otEl) otEl.value = (existingRec.manual_ot_override !== null && existingRec.manual_ot_override !== undefined) ? existingRec.manual_ot_override : '';
         if (noteEl) noteEl.value = existingRec.manual_note || '';
         if (delBtn) delBtn.style.display = 'inline-block';
     } else if (existingRec) {
         const isNight = existingRec.shift_type === 'Night';
         if (shiftEl) shiftEl.value = isNight ? 'Night' : 'Day';
-        if (inEl) inEl.value = _ampmTo24h(existingRec.in_time) || (isNight ? '20:00' : '08:00');
-        if (outEl) outEl.value = _ampmTo24h(existingRec.out_time) || (isNight ? '04:00' : '17:00');
+        if (inEl) inEl.value = _ampmTo24h(existingRec.in_time) || (isNight ? '20:00' : defDayIn);
+        if (outEl) outEl.value = _ampmTo24h(existingRec.out_time) || (isNight ? '04:00' : defDayOut);
         if (otEl) otEl.value = '';
         if (noteEl) noteEl.value = '';
     } else {
         if (shiftEl) shiftEl.value = 'Day';
-        if (inEl) inEl.value = '08:00';
-        if (outEl) outEl.value = '17:00';
+        if (inEl) inEl.value = defDayIn;
+        if (outEl) outEl.value = defDayOut;
         if (otEl) otEl.value = '';
         if (noteEl) noteEl.value = '';
     }
