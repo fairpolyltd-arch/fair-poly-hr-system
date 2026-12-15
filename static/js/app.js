@@ -2233,7 +2233,7 @@ function loadEmployee(emp) {
         'leave_cl_taken', 'leave_sl_taken', 'leave_el_taken', 'leave_start_date',
         'notice_type', 'notice_absent_date', 'notice_issue_date', 'notice_tracking_no',
         'separation_date', 'separation_reason', 'last_month_days', 'el_balance_days',
-        'notice_pay_days', 'settlement_deduction'
+        'notice_pay_days', 'settlement_deduction', 'rfid_card_no'
     ];
 
     fields.forEach(f => {
@@ -2350,7 +2350,7 @@ async function saveEmployeeData() {
         'leave_cl_taken', 'leave_sl_taken', 'leave_el_taken', 'leave_start_date',
         'notice_type', 'notice_absent_date', 'notice_issue_date', 'notice_tracking_no',
         'separation_date', 'separation_reason', 'last_month_days', 'el_balance_days',
-        'notice_pay_days', 'settlement_deduction'
+        'notice_pay_days', 'settlement_deduction', 'rfid_card_no'
     ];
 
     const data = {};
@@ -4648,10 +4648,15 @@ async function transferCurrentEmployeeToMachine() {
     if (!confirm(`কর্মী ID: ${empId} কে ZKTeco ফিঙ্গার মেশিনে ট্রান্সফার করবেন?\n(আগে ফরম সেভ করা না থাকলে আগে 💾 সংরক্ষণ বাটনে ক্লিক করে নিন)`)) return;
 
     try {
+        const cardEl = document.getElementById('rfid_card_no');
+        const payload = { emp_id: empId };
+        if (cardEl && cardEl.value.trim()) {
+            payload.card_no = cardEl.value.trim();
+        }
         const res = await fetch('/api/zk-transfer-user', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ emp_id: empId })
+            body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (data.success) {
@@ -4660,6 +4665,296 @@ async function transferCurrentEmployeeToMachine() {
             alert(`⚠️ ${data.message || 'ট্রান্সফার ব্যর্থ হয়েছে।'}`);
         }
     } catch (e) {
+        alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+// =====================================================================
+// RFID / PROXIMITY CARD MANAGEMENT & ZKTECO MACHINE SYNC
+// =====================================================================
+let zkCardsCache = [];
+let zkCardsLiveChecked = false;
+
+async function openZkCardModal(preselectEmpId) {
+    const modal = document.getElementById('zkCardModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const banner = document.getElementById('zkCardStatusBanner');
+    if (banner) banner.innerText = '';
+
+    const defaultId = preselectEmpId || (document.getElementById('emp_id_en')?.value || '').trim() || (currentEmployee && currentEmployee.emp_id_en) || '';
+    await loadZkCardsList(false, defaultId);
+}
+
+function closeZkCardModal(e) {
+    if (e && e.target && e.target.id !== 'zkCardModal') return;
+    const modal = document.getElementById('zkCardModal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function loadZkCardsList(includeLive = false, preselectEmpId = '') {
+    const tbody = document.getElementById('zkCardTableBody');
+    const banner = document.getElementById('zkCardStatusBanner');
+    if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="6" style="padding:18px; color:#0369a1; font-weight:600;">${includeLive ? '📡 মেশিন থেকে কার্ডের তথ্য পড়া হচ্ছে...' : '⏳ কর্মীদের কার্ড তালিকা লোড হচ্ছে...'}</td></tr>`;
+    }
+    try {
+        const res = await fetch(`/api/zk-cards?live=${includeLive ? 1 : 0}`);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message || 'Failed to load cards');
+        zkCardsCache = data.employees || [];
+        zkCardsLiveChecked = Boolean(data.live_checked && data.machine_online);
+
+        const pill = document.getElementById('zkCardCountPill');
+        if (pill) {
+            pill.innerText = `কার্ড এন্ট্রি: ${toBnNum(data.cards_assigned || 0)} / ${toBnNum(data.total_employees || 0)} জন`;
+        }
+
+        if (includeLive && banner) {
+            if (data.machine_online) {
+                banner.style.color = '#15803d';
+                banner.innerText = `✅ মেশিন (${data.device_ip}) অনলাইন — লাইভ কার্ড স্ট্যাটাস আপডেট হয়েছে।`;
+            } else {
+                banner.style.color = '#b45309';
+                banner.innerText = `⚠️ মেশিন (${data.device_ip}) অফলাইন (${data.machine_error || 'সংযোগ পাওয়া যায়নি'}) — তবে সফটওয়্যারে কার্ড সেভ করলে অটো-কিউ হয়ে থাকবে।`;
+            }
+        }
+
+        // Populate employee dropdown
+        const sel = document.getElementById('zkCardEmpSelect');
+        if (sel) {
+            const prev = preselectEmpId || sel.value || '';
+            sel.innerHTML = '<option value="">-- কর্মী নির্বাচন করুন --</option>' +
+                zkCardsCache.map(e => {
+                    const cardTag = e.rfid_card_no ? ` [💳 ${e.rfid_card_no}]` : '';
+                    return `<option value="${e.emp_id}">${e.emp_id} — ${e.name} (${e.section})${cardTag}</option>`;
+                }).join('');
+            if (prev) {
+                sel.value = String(prev);
+                onZkCardEmpSelectChanged();
+            }
+        }
+
+        renderZkCardTable();
+    } catch (err) {
+        console.error('loadZkCardsList error:', err);
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="6" style="padding:18px; color:#dc2626;">❌ তালিকা লোড করতে সমস্যা হয়েছে: ${err.message}</td></tr>`;
+        }
+    }
+}
+
+function onZkCardEmpSelectChanged() {
+    const sel = document.getElementById('zkCardEmpSelect');
+    const inp = document.getElementById('zkCardNoInput');
+    if (!sel || !inp) return;
+    const emp = zkCardsCache.find(x => String(x.emp_id) === String(sel.value));
+    inp.value = emp ? (emp.rfid_card_no || '') : '';
+    if (sel.value) {
+        inp.focus();
+        inp.select();
+    }
+}
+
+function editZkCardRow(empId) {
+    const sel = document.getElementById('zkCardEmpSelect');
+    if (sel) {
+        sel.value = String(empId);
+        onZkCardEmpSelectChanged();
+    }
+}
+
+function renderZkCardTable() {
+    const tbody = document.getElementById('zkCardTableBody');
+    if (!tbody) return;
+    const q = (document.getElementById('zkCardSearchInput')?.value || '').trim().toLowerCase();
+    const list = zkCardsCache.filter(e => {
+        if (!q) return true;
+        return `${e.emp_id} ${e.name} ${e.name_bn} ${e.section} ${e.rfid_card_no} ${e.machine_card_no || ''}`.toLowerCase().includes(q);
+    });
+
+    if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="padding:16px; color:#64748b;">কোনো কর্মী পাওয়া যায়নি।</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = list.map((e, idx) => {
+        const bg = idx % 2 === 1 ? 'background:#f8fafc;' : '';
+        const cardBadge = e.rfid_card_no
+            ? `<span style="background:#e0f2fe; color:#0369a1; font-weight:700; padding:3px 8px; border-radius:6px; font-family:monospace;">💳 ${e.rfid_card_no}</span>`
+            : `<span style="color:#94a3b8; font-size:11px;">নেই</span>`;
+
+        let statusHtml = '<span style="color:#64748b; font-size:11px;">—</span>';
+        if (e.pending_sync) {
+            statusHtml = '<span style="background:#fef3c7; color:#b45309; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700;">⏳ কিউতে আছে</span>';
+        } else if (zkCardsLiveChecked) {
+            const dbNum = e.rfid_card_no ? parseInt(e.rfid_card_no, 10) : 0;
+            const mNum = e.machine_card_no ? parseInt(e.machine_card_no, 10) : 0;
+            if (dbNum > 0 && dbNum === mNum) {
+                statusHtml = '<span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700;">✅ মেশিনে সিঙ্কড</span>';
+            } else if (mNum > 0 && dbNum !== mNum) {
+                statusHtml = `<span style="background:#fef3c7; color:#b45309; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600;">মেশিনে: ${mNum}</span>`;
+            } else if (dbNum > 0) {
+                statusHtml = '<span style="background:#fee2e2; color:#b91c1c; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600;">পাঠানো বাকি</span>';
+            } else if (e.in_machine) {
+                statusHtml = '<span style="color:#64748b; font-size:11px;">ID আছে (কার্ড নেই)</span>';
+            } else {
+                statusHtml = '<span style="color:#94a3b8; font-size:11px;">মেশিনে নেই</span>';
+            }
+        }
+
+        return `
+            <tr style="${bg}">
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px; font-weight:700;">${e.emp_id}</td>
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px 8px; text-align:left;">
+                    <div style="font-weight:600; color:#0f172a;">${e.name}</div>
+                    <div style="font-size:10.5px; color:#64748b;">${e.designation}</div>
+                </td>
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px; font-size:11.5px;">${e.section}</td>
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px 8px;">${cardBadge}</td>
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px 8px;">${statusHtml}</td>
+                <td style="border-bottom:1px solid #e2e8f0; padding:6px 8px; white-space:nowrap;">
+                    <button type="button" onclick="editZkCardRow('${e.emp_id}')" style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:600; cursor:pointer; margin-right:4px;">✏️ এডিট</button>
+                    ${e.rfid_card_no ? `<button type="button" onclick="quickPushSingleCard('${e.emp_id}')" style="background:#0f766e; color:white; border:none; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:600; cursor:pointer;">📤 পাঠান</button>` : ''}
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+async function saveAndPushZkCard(e, pushNow = true) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const empId = (document.getElementById('zkCardEmpSelect')?.value || '').trim();
+    const cardNo = (document.getElementById('zkCardNoInput')?.value || '').trim();
+    const banner = document.getElementById('zkCardStatusBanner');
+    const btn = document.getElementById('btnZkCardSavePush');
+
+    if (!empId) {
+        alert('⚠️ আগে কর্মী নির্বাচন করুন।');
+        return;
+    }
+
+    if (banner) {
+        banner.style.color = '#0369a1';
+        banner.innerText = pushNow ? '⏳ কার্ড সেভ করে ZKTeco মেশিনে পাঠানো হচ্ছে...' : '⏳ কার্ড সফটওয়্যারে সেভ হচ্ছে...';
+    }
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await fetch('/api/zk-cards/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emp_id: empId, card_no: cardNo, push_to_machine: pushNow })
+        });
+        const data = await res.json();
+        if (data.success) {
+            if (banner) {
+                banner.style.color = data.queued ? '#b45309' : '#15803d';
+                banner.innerText = (data.queued ? '⏳ ' : '✅ ') + data.message;
+            }
+            // Keep #rfid_card_no & allEmployees cache in sync
+            if (currentEmployee && String(currentEmployee.emp_id_en) === String(empId)) {
+                currentEmployee.rfid_card_no = data.card_no || '';
+                const formCardEl = document.getElementById('rfid_card_no');
+                if (formCardEl) formCardEl.value = data.card_no || '';
+            }
+            const cachedEmp = (allEmployees || []).find(x => String(x.emp_id_en) === String(empId));
+            if (cachedEmp) cachedEmp.rfid_card_no = data.card_no || '';
+
+            await loadZkCardsList(false, empId);
+        } else {
+            if (banner) {
+                banner.style.color = '#dc2626';
+                banner.innerText = '⚠️ ' + (data.message || 'সেভ করা যায়নি।');
+            }
+            alert('⚠️ ' + (data.message || 'সেভ করা যায়নি।'));
+        }
+    } catch (err) {
+        if (banner) {
+            banner.style.color = '#dc2626';
+            banner.innerText = '❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।';
+        }
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function quickPushSingleCard(empId) {
+    const emp = zkCardsCache.find(x => String(x.emp_id) === String(empId));
+    if (!emp || !emp.rfid_card_no) return;
+    const banner = document.getElementById('zkCardStatusBanner');
+    if (banner) {
+        banner.style.color = '#0369a1';
+        banner.innerText = `⏳ কর্মী ID ${empId}-এর কার্ড (${emp.rfid_card_no}) মেশিনে পাঠানো হচ্ছে...`;
+    }
+    try {
+        const res = await fetch('/api/zk-cards/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emp_id: empId, card_no: emp.rfid_card_no, push_to_machine: true })
+        });
+        const data = await res.json();
+        if (banner) {
+            banner.style.color = data.success ? (data.queued ? '#b45309' : '#15803d') : '#dc2626';
+            banner.innerText = (data.success ? (data.queued ? '⏳ ' : '✅ ') : '⚠️ ') + (data.message || '');
+        }
+        await loadZkCardsList(false, empId);
+    } catch (err) {
+        if (banner) {
+            banner.style.color = '#dc2626';
+            banner.innerText = '❌ মেশিনে পাঠাতে সমস্যা হয়েছে।';
+        }
+    }
+}
+
+async function pushAllCardsToMachine() {
+    const assignedCnt = zkCardsCache.filter(x => x.rfid_card_no).length;
+    if (!assignedCnt) {
+        alert('⚠️ সফটওয়্যারে এখনো কোনো কর্মীর কার্ড এন্ট্রি করা হয়নি। আগে কার্ড নম্বর সেভ করুন।');
+        return;
+    }
+    if (!confirm(`মোট ${assignedCnt} জন কর্মীর এন্ট্রিকৃত RFID কার্ড একসাথে ZKTeco মেশিনে পাঠাবেন?\n(আগের ফিঙ্গারপ্রিন্ট সম্পূর্ণ নিরাপদ থাকবে)`)) return;
+
+    const banner = document.getElementById('zkCardStatusBanner');
+    if (banner) {
+        banner.style.color = '#0369a1';
+        banner.innerText = `⏳ ${assignedCnt}টি কার্ড একসাথে মেশিনে পাঠানো হচ্ছে... অনুগ্রহ করে অপেক্ষা করুন।`;
+    }
+    try {
+        const res = await fetch('/api/zk-transfer-user', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sync_all_cards: true })
+        });
+        const data = await res.json();
+        if (banner) {
+            banner.style.color = data.success ? (data.queued ? '#b45309' : '#15803d') : '#dc2626';
+            banner.innerText = (data.success ? '✅ ' : '⚠️ ') + (data.message || '');
+        }
+        alert((data.success ? '✅ ' : '⚠️ ') + (data.message || ''));
+        await loadZkCardsList(false);
+    } catch (err) {
+        alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+async function importCardsFromMachine() {
+    if (!confirm('ZKTeco মেশিনে আগে থেকে যে কর্মীদের কার্ড এনরোল করা আছে, সেগুলো সফটওয়্যারে ইম্পোর্ট করবেন?')) return;
+    const banner = document.getElementById('zkCardStatusBanner');
+    if (banner) {
+        banner.style.color = '#0369a1';
+        banner.innerText = '⏳ মেশিন থেকে কার্ড তালিকা ইম্পোর্ট করা হচ্ছে...';
+    }
+    try {
+        const res = await fetch('/api/zk-cards/import-from-machine', { method: 'POST' });
+        const data = await res.json();
+        if (banner) {
+            banner.style.color = data.success ? '#15803d' : '#dc2626';
+            banner.innerText = (data.success ? '✅ ' : '⚠️ ') + (data.message || '');
+        }
+        alert((data.success ? '✅ ' : '⚠️ ') + (data.message || ''));
+        await loadZkCardsList(true);
+    } catch (err) {
         alert('❌ মেশিনের সাথে যোগাযোগ করা যায়নি।');
     }
 }

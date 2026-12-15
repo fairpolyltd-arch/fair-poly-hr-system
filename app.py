@@ -162,7 +162,8 @@ def init_db():
         ('notice_pay_days', 'INTEGER DEFAULT 0'),
         ('settlement_deduction', 'REAL DEFAULT 0'),
         ('appraisal_scores', 'TEXT'),
-        ('leave_records', 'TEXT')
+        ('leave_records', 'TEXT'),
+        ('rfid_card_no', 'TEXT')
     ]
     for col_name, col_type in new_cols:
         if col_name not in cols:
@@ -425,7 +426,7 @@ ALL_FIELDS = [
     'leave_cl_taken', 'leave_sl_taken', 'leave_el_taken', 'leave_start_date', 'leave_end_date', 'leave_reason',
     'notice_type', 'notice_absent_date', 'notice_issue_date', 'notice_tracking_no',
     'separation_date', 'separation_reason', 'last_month_days', 'el_balance_days', 'notice_pay_days',
-    'settlement_deduction', 'appraisal_scores', 'leave_records'
+    'settlement_deduction', 'appraisal_scores', 'leave_records', 'rfid_card_no'
 ]
 
 def sanitize_emp_field(key, val):
@@ -1815,14 +1816,28 @@ def api_zk_settings():
         'latest_punch': latest_p
     })
 
+def _parse_rfid_card_int(raw_val):
+    """Parse an RFID / Proximity card number string (e.g. '0012345678') into a 32-bit unsigned int for ZKTeco set_user(card=...)."""
+    s = re.sub(r'[^0-9]', '', str(raw_val or '').strip())
+    if not s:
+        return 0, ''
+    try:
+        num = int(s)
+        if num < 0 or num > 4294967295:
+            return None, 'কার্ড নম্বর অবশ্যই সর্বোচ্চ ১০ ডিজিটের (0 – 4294967295) সংখ্যা হতে হবে।'
+        return num, ''
+    except Exception:
+        return None, 'সঠিক সংখ্যাসূচক কার্ড নম্বর দিন।'
+
+
 def _flush_pending_transfers_on_conn(zk_conn):
-    """Push any queued pending_zk_transfers while we already hold an open ZKTeco connection."""
+    """Push any queued pending_zk_transfers (ID + Name + RFID Card) while we already hold an open ZKTeco connection."""
     pending = _get_pending_transfer_ids()
     if not pending:
         return []
     conn_db = get_db()
     rows = conn_db.execute(
-        f"SELECT emp_id_en, name_en, name_bn FROM employees WHERE emp_id_en IN ({','.join('?' for _ in pending)})",
+        f"SELECT emp_id_en, name_en, name_bn, rfid_card_no FROM employees WHERE emp_id_en IN ({','.join('?' for _ in pending)})",
         pending
     ).fetchall()
     conn_db.close()
@@ -1842,18 +1857,22 @@ def _flush_pending_transfers_on_conn(zk_conn):
             continue
         raw_name = str(r[1] or r[2] or f'EMP {pin}')
         ascii_name = re.sub(r'[^\x20-\x7E]', '', raw_name).strip()[:24] or f'EMP {pin}'
+        db_card_int, _ = _parse_rfid_card_int(r[3])
+        if db_card_int is None:
+            db_card_int = 0
         try:
             if pin in existing_by_pin:
                 u = existing_by_pin[pin]
+                final_card = db_card_int if db_card_int > 0 else int(u.card or 0)
                 zk_conn.set_user(
                     uid=int(u.uid), name=ascii_name, privilege=int(u.privilege or 0),
                     password=str(u.password or ''), group_id=str(u.group_id or ''),
-                    user_id=pin, card=int(u.card or 0)
+                    user_id=pin, card=final_card
                 )
             else:
                 while next_uid in used_uids:
                     next_uid += 1
-                zk_conn.set_user(uid=next_uid, name=ascii_name, privilege=0, password='', group_id='', user_id=pin, card=0)
+                zk_conn.set_user(uid=next_uid, name=ascii_name, privilege=0, password='', group_id='', user_id=pin, card=db_card_int)
                 used_uids.add(next_uid)
                 next_uid += 1
             pushed.append(pin)
@@ -2147,28 +2166,68 @@ def api_zk_discover():
 @app.route('/api/zk-transfer-user', methods=['POST'])
 def api_zk_transfer_user():
     """
-    Transfer a newly added employee (or all missing DB employees) to the ZKTeco F19/ID machine
+    Transfer a newly added employee (ID + Name + optional RFID Card) or all missing DB employees
+    (or all employees with saved RFID cards when sync_all_cards=True) to the ZKTeco F19/ID machine
     using pyzk set_user(), preserving existing users and fingerprints.
     """
     data = request.json or {}
     emp_id_arg = str(data.get('emp_id', '')).strip()
     all_missing = bool(data.get('all_missing', False))
+    sync_all_cards = bool(data.get('sync_all_cards', False))
+    card_override_present = ('card_no' in data)
+    card_override_raw = str(data.get('card_no', '') or '').strip() if card_override_present else None
+
+    if card_override_present and card_override_raw:
+        c_int_chk, c_err = _parse_rfid_card_int(card_override_raw)
+        if c_int_chk is None:
+            return jsonify({'success': False, 'message': c_err}), 400
 
     conn_db = get_db()
     cur_db = conn_db.cursor()
-    if all_missing:
-        rows = cur_db.execute("SELECT emp_id_en, name_en, name_bn FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC").fetchall()
+    if sync_all_cards:
+        rows = cur_db.execute("""
+            SELECT emp_id_en, name_en, name_bn, rfid_card_no
+            FROM employees
+            WHERE rfid_card_no IS NOT NULL AND TRIM(rfid_card_no) != ''
+            ORDER BY CAST(emp_id_en AS INTEGER) ASC
+        """).fetchall()
+    elif all_missing:
+        rows = cur_db.execute("SELECT emp_id_en, name_en, name_bn, rfid_card_no FROM employees ORDER BY CAST(emp_id_en AS INTEGER) ASC").fetchall()
     elif emp_id_arg:
         rows = cur_db.execute(
-            "SELECT emp_id_en, name_en, name_bn FROM employees WHERE emp_id_en = ? OR emp_id_bn = ?",
+            "SELECT emp_id_en, name_en, name_bn, rfid_card_no FROM employees WHERE emp_id_en = ? OR emp_id_bn = ?",
             (emp_id_arg, emp_id_arg)
         ).fetchall()
     else:
         conn_db.close()
         return jsonify({'success': False, 'message': 'কর্মীর আইডি দেওয়া হয়নি।'}), 400
+
+    # If single transfer with explicit card_no, persist card_no in DB first
+    if rows and emp_id_arg and card_override_present and not all_missing and not sync_all_cards:
+        clean_card_str = re.sub(r'[^0-9]', '', card_override_raw or '')
+        if clean_card_str:
+            c_int_val, _ = _parse_rfid_card_int(clean_card_str)
+            dup = cur_db.execute(
+                "SELECT emp_id_en, name_en FROM employees WHERE CAST(rfid_card_no AS INTEGER) = ? AND rfid_card_no != '' AND emp_id_en != ?",
+                (c_int_val, str(rows[0][0]).strip())
+            ).fetchone()
+            if dup:
+                conn_db.close()
+                return jsonify({
+                    'success': False,
+                    'message': f'এই কার্ড নম্বর ({clean_card_str}) ইতিমধ্যেই কর্মী ID {dup[0]} ({dup[1]})-এর নামে সেভ করা আছে!'
+                }), 409
+        cur_db.execute("UPDATE employees SET rfid_card_no = ? WHERE emp_id_en = ?", (clean_card_str, str(rows[0][0]).strip()))
+        conn_db.commit()
+        rows = cur_db.execute(
+            "SELECT emp_id_en, name_en, name_bn, rfid_card_no FROM employees WHERE emp_id_en = ?",
+            (str(rows[0][0]).strip(),)
+        ).fetchall()
     conn_db.close()
 
     if not rows:
+        if sync_all_cards:
+            return jsonify({'success': False, 'message': 'সফটওয়্যারে এখনো কোনো কর্মীর RFID কার্ড নম্বর এন্ট্রি করা হয়নি।'}), 400
         return jsonify({'success': False, 'message': f'ডাটাবেজে আইডি {emp_id_arg} পাওয়া যায়নি। আগে কর্মী সংরক্ষণ (Save) করুন।'}), 404
 
     device_ip, device_port = get_zk_device_config()
@@ -2181,15 +2240,15 @@ def api_zk_transfer_user():
         zk_conn, last_err = _connect_zk_fast(device_ip, device_port, transfer_timeout=15)
 
         if not zk_conn:
-            # Auto-queue pending IDs so the background auto-sync pushes them the moment the machine comes online!
+            # Auto-queue pending IDs so the background auto-sync pushes ID + Card the moment the machine comes online!
             queued_pins = [str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip().isdigit()]
-            if not all_missing and queued_pins:
+            if (not all_missing or sync_all_cards) and queued_pins:
                 _queue_pending_transfers(queued_pins)
                 return jsonify({
                     'success': True,
                     'queued': True,
                     'pending_count': len(_get_pending_transfer_ids()),
-                    'message': f'মেশিন ({device_ip}) এখন অফলাইন ({last_err})। তবে কর্মী ID {", ".join(queued_pins)} অটো-কিউতে সেভ রাখা হয়েছে — মেশিন অনলাইন হওয়ামাত্রই স্বয়ংক্রিয়ভাবে ট্রান্সফার হয়ে যাবে!'
+                    'message': f'মেশিন ({device_ip}) এখন অফলাইন ({last_err})। তবে কর্মী ID ও কার্ড নম্বর ({", ".join(queued_pins[:6])}{"..." if len(queued_pins) > 6 else ""}) ডাটাবেজ ও অটো-কিউতে সেভ রাখা হয়েছে — মেশিন অনলাইন হওয়ামাত্রই স্বয়ংক্রিয়ভাবে ট্রান্সফার হয়ে যাবে!'
                 })
             return jsonify({
                 'success': False,
@@ -2208,13 +2267,21 @@ def api_zk_transfer_user():
                     continue
                 raw_name = str(r[1] or r[2] or f'EMP {pin}')
                 ascii_name = re.sub(r'[^\x20-\x7E]', '', raw_name).strip()[:24] or f'EMP {pin}'
+                db_card_str = str(r[3] or '').strip()
+                db_card_int, _ = _parse_rfid_card_int(db_card_str)
+                if db_card_int is None:
+                    db_card_int = 0
 
                 if pin in existing_by_pin:
-                    if all_missing:
+                    if all_missing and not sync_all_cards:
                         already_existed.append(pin)
                         continue
-                    # Single-worker explicit transfer: update name safely using existing uid (preserves fingerprints!)
+                    # Explicit single transfer or sync_all_cards: preserve existing uid & fingerprints, update card!
                     u = existing_by_pin[pin]
+                    if card_override_present:
+                        final_card = db_card_int  # allows explicitly setting or clearing card to 0
+                    else:
+                        final_card = db_card_int if db_card_int > 0 else int(u.card or 0)
                     try:
                         zk_conn.set_user(
                             uid=int(u.uid),
@@ -2223,9 +2290,9 @@ def api_zk_transfer_user():
                             password=str(u.password or ''),
                             group_id=str(u.group_id or ''),
                             user_id=pin,
-                            card=int(u.card or 0)
+                            card=final_card
                         )
-                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': int(u.uid), 'updated': True})
+                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': int(u.uid), 'card': final_card, 'updated': True})
                     except Exception as ex:
                         failed.append({'emp_id': pin, 'error': str(ex)})
                 else:
@@ -2239,10 +2306,10 @@ def api_zk_transfer_user():
                             password='',
                             group_id='',
                             user_id=pin,
-                            card=0
+                            card=db_card_int
                         )
                         used_uids.add(next_uid)
-                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': next_uid, 'updated': False})
+                        transferred.append({'emp_id': pin, 'name': ascii_name, 'uid': next_uid, 'card': db_card_int, 'updated': False})
                         next_uid += 1
                     except Exception as ex:
                         failed.append({'emp_id': pin, 'error': str(ex)})
@@ -2252,16 +2319,22 @@ def api_zk_transfer_user():
             except Exception:
                 pass
 
-    if all_missing:
+    if sync_all_cards:
         if transferred:
-            msg = f'মোট {len(transferred)} জন নতুন কর্মীর ID সফলভাবে মেশিনে ({device_ip}) ট্রান্সফার হয়েছে! (আগে থেকেই ছিল: {len(already_existed)} জন)। এখন মেশিনে গিয়ে তাদের ফিঙ্গারপ্রিন্ট এনরোল করুন।'
+            msg = f'মোট {len(transferred)} জন কর্মীর RFID কার্ড সফলভাবে মেশিনে ({device_ip}) পাঠানো হয়েছে! (ব্যর্থ: {len(failed)} জন)। এখন তারা কার্ড পাঞ্চ করে হাজিরা দিতে পারবেন।'
+        else:
+            msg = f'কোনো কার্ড মেশিনে পাঠানো যায়নি ({failed[0]["error"] if failed else "অজানা ত্রুটি"})।'
+    elif all_missing:
+        if transferred:
+            msg = f'মোট {len(transferred)} জন নতুন কর্মীর ID ও কার্ড সফলভাবে মেশিনে ({device_ip}) ট্রান্সফার হয়েছে! (আগে থেকেই ছিল: {len(already_existed)} জন)।'
         else:
             msg = f'সকল কর্মীর ID ({len(already_existed)} জন) আগে থেকেই মেশিনে ({device_ip}) রয়েছে — নতুন কোনো ID বাকি নেই।'
     else:
         if transferred:
             t = transferred[0]
             action_txt = 'আপডেট' if t['updated'] else 'ট্রান্সফার'
-            msg = f'কর্মী ID {t["emp_id"]} ({t["name"]}) সফলভাবে মেশিনে ({device_ip}) {action_txt} হয়েছে (Slot #{t["uid"]})! এখন মেশিনে গিয়ে ফিঙ্গারপ্রিন্ট এনরোল করুন।'
+            card_note = f' | কার্ড নং: {t["card"]}' if t.get('card') else ''
+            msg = f'কর্মী ID {t["emp_id"]} ({t["name"]}{card_note}) সফলভাবে মেশিনে ({device_ip}) {action_txt} হয়েছে (Slot #{t["uid"]})!'
         else:
             err_txt = failed[0]['error'] if failed else 'অজানা ত্রুটি'
             return jsonify({'success': False, 'message': f'ID ট্রান্সফার ব্যর্থ হয়েছে: {err_txt}', 'failed': failed}), 500
@@ -2272,6 +2345,241 @@ def api_zk_transfer_user():
         'transferred': transferred,
         'already_existed_count': len(already_existed),
         'failed': failed
+    })
+
+
+@app.route('/api/zk-cards', methods=['GET'])
+def api_zk_cards_list():
+    """List all employees with their saved RFID card numbers; with ?live=1 also reads current cards from the ZKTeco machine."""
+    include_live = str(request.args.get('live', '0')).strip().lower() in ('1', 'true', 'yes')
+    conn_db = get_db()
+    rows = conn_db.execute("""
+        SELECT id, emp_id_en, name_en, name_bn, designation_en, section_en, rfid_card_no
+        FROM employees
+        ORDER BY CAST(emp_id_en AS INTEGER) ASC
+    """).fetchall()
+    conn_db.close()
+
+    machine_cards = {}
+    machine_online = False
+    machine_err = ''
+    device_ip, device_port = get_zk_device_config()
+
+    if include_live:
+        with zk_sync_lock:
+            zk_conn, machine_err = _connect_zk_fast(device_ip, device_port, transfer_timeout=10)
+            if zk_conn:
+                machine_online = True
+                try:
+                    for u in (zk_conn.get_users() or []):
+                        pin = str(u.user_id).strip()
+                        c_val = int(u.card or 0)
+                        machine_cards[pin] = {'uid': int(u.uid or 0), 'card': str(c_val) if c_val > 0 else ''}
+                except Exception as ex:
+                    machine_err = str(ex)
+                finally:
+                    try:
+                        zk_conn.disconnect()
+                    except Exception:
+                        pass
+
+    pending_set = set(_get_pending_transfer_ids())
+    items = []
+    cards_assigned = 0
+    for r in rows:
+        pin = str(r['emp_id_en'] or '').strip()
+        c_db = str(r['rfid_card_no'] or '').strip()
+        if c_db:
+            cards_assigned += 1
+        m_info = machine_cards.get(pin) if include_live else None
+        items.append({
+            'id': r['id'],
+            'emp_id': pin,
+            'name': r['name_en'] or r['name_bn'] or f'Emp {pin}',
+            'name_bn': r['name_bn'] or '',
+            'designation': r['designation_en'] or '',
+            'section': r['section_en'] or '',
+            'rfid_card_no': c_db,
+            'machine_card_no': (m_info['card'] if m_info else None),
+            'in_machine': (pin in machine_cards) if include_live else None,
+            'pending_sync': pin in pending_set
+        })
+
+    return jsonify({
+        'success': True,
+        'device_ip': device_ip,
+        'device_port': device_port,
+        'live_checked': include_live,
+        'machine_online': machine_online,
+        'machine_error': machine_err,
+        'total_employees': len(items),
+        'cards_assigned': cards_assigned,
+        'pending_count': len(pending_set),
+        'employees': items
+    })
+
+
+@app.route('/api/zk-cards/save', methods=['POST'])
+def api_zk_cards_save():
+    """Save an employee's RFID card number in DB and optionally push it immediately to the ZKTeco machine."""
+    data = request.json or {}
+    emp_id_arg = str(data.get('emp_id', '')).strip()
+    card_raw = str(data.get('card_no', '') or '').strip()
+    push_now = bool(data.get('push_to_machine', True))
+
+    if not emp_id_arg:
+        return jsonify({'success': False, 'message': 'কর্মীর আইডি নির্বাচন করুন।'}), 400
+
+    clean_card = re.sub(r'[^0-9]', '', card_raw)
+    card_int, err_msg = _parse_rfid_card_int(clean_card)
+    if card_int is None:
+        return jsonify({'success': False, 'message': err_msg}), 400
+
+    conn_db = get_db()
+    cur_db = conn_db.cursor()
+    row = cur_db.execute(
+        "SELECT id, emp_id_en, name_en, name_bn FROM employees WHERE emp_id_en = ? OR emp_id_bn = ?",
+        (emp_id_arg, emp_id_arg)
+    ).fetchone()
+    if not row:
+        conn_db.close()
+        return jsonify({'success': False, 'message': f'কর্মী ID {emp_id_arg} ডাটাবেজে পাওয়া যায়নি।'}), 404
+
+    pin = str(row['emp_id_en']).strip()
+    emp_name = row['name_en'] or row['name_bn'] or f'EMP {pin}'
+
+    if clean_card:
+        dup = cur_db.execute(
+            "SELECT emp_id_en, name_en FROM employees WHERE CAST(rfid_card_no AS INTEGER) = ? AND rfid_card_no != '' AND emp_id_en != ?",
+            (card_int, pin)
+        ).fetchone()
+        if dup:
+            conn_db.close()
+            return jsonify({
+                'success': False,
+                'message': f'এই কার্ড নম্বর ({clean_card}) ইতিমধ্যেই কর্মী ID {dup[0]} ({dup[1]})-এর নামে এন্ট্রি করা আছে!'
+            }), 409
+
+    cur_db.execute("UPDATE employees SET rfid_card_no = ? WHERE id = ?", (clean_card, row['id']))
+    conn_db.commit()
+    conn_db.close()
+
+    if not push_now:
+        lbl = f'কার্ড নং {clean_card}' if clean_card else 'কার্ড মুছে ফেলা'
+        return jsonify({
+            'success': True,
+            'pushed': False,
+            'queued': False,
+            'emp_id': pin,
+            'card_no': clean_card,
+            'message': f'কর্মী ID {pin} ({emp_name})-এর {lbl} সফটওয়্যারে সংরক্ষণ হয়েছে।'
+        })
+
+    # Push immediately to ZKTeco machine (or auto-queue if offline)
+    device_ip, device_port = get_zk_device_config()
+    ascii_name = re.sub(r'[^\x20-\x7E]', '', str(emp_name)).strip()[:24] or f'EMP {pin}'
+    with zk_sync_lock:
+        zk_conn, last_err = _connect_zk_fast(device_ip, device_port, transfer_timeout=15)
+        if not zk_conn:
+            _queue_pending_transfers([pin])
+            return jsonify({
+                'success': True,
+                'pushed': False,
+                'queued': True,
+                'emp_id': pin,
+                'card_no': clean_card,
+                'message': f'কার্ড নং {clean_card or "(খালি)"} সফটওয়্যারে সেভ হয়েছে! মেশিন ({device_ip}) এখন অফলাইন ({last_err}), তাই অটো-কিউতে রাখা হয়েছে — মেশিন অনলাইন হলেই অটোমেটিক চলে যাবে।'
+            })
+        try:
+            existing_users = zk_conn.get_users() or []
+            existing_by_pin = {str(u.user_id).strip(): u for u in existing_users}
+            used_uids = {int(u.uid) for u in existing_users if u.uid is not None}
+            if pin in existing_by_pin:
+                u = existing_by_pin[pin]
+                uid_used = int(u.uid)
+                zk_conn.set_user(
+                    uid=uid_used,
+                    name=ascii_name,
+                    privilege=int(u.privilege or 0),
+                    password=str(u.password or ''),
+                    group_id=str(u.group_id or ''),
+                    user_id=pin,
+                    card=card_int
+                )
+            else:
+                uid_used = (max(used_uids) + 1) if used_uids else 1
+                zk_conn.set_user(
+                    uid=uid_used,
+                    name=ascii_name,
+                    privilege=0,
+                    password='',
+                    group_id='',
+                    user_id=pin,
+                    card=card_int
+                )
+            _clear_pending_transfers([pin])
+        except Exception as ex:
+            return jsonify({
+                'success': False,
+                'message': f'সফটওয়্যারে সেভ হয়েছে কিন্তু মেশিনে পাঠাতে ত্রুটি হয়েছে: {str(ex)}'
+            }), 500
+        finally:
+            try:
+                zk_conn.disconnect()
+            except Exception:
+                pass
+
+    action_txt = f'কার্ড নং {clean_card} মেশিনে ({device_ip}) পাঠানো হয়েছে' if clean_card else f'মেশিন ({device_ip}) থেকে কার্ড সরানো হয়েছে'
+    return jsonify({
+        'success': True,
+        'pushed': True,
+        'queued': False,
+        'emp_id': pin,
+        'card_no': clean_card,
+        'uid': uid_used,
+        'message': f'কর্মী ID {pin} ({emp_name})-এর {action_txt} (Slot #{uid_used})! এখন কার্ড পাঞ্চ করলেই হাজিরা উঠবে।'
+    })
+
+
+@app.route('/api/zk-cards/import-from-machine', methods=['POST'])
+def api_zk_cards_import():
+    """Read existing RFID card numbers enrolled on the ZKTeco machine and import them into employees.rfid_card_no."""
+    device_ip, device_port = get_zk_device_config()
+    with zk_sync_lock:
+        zk_conn, last_err = _connect_zk_fast(device_ip, device_port, transfer_timeout=15)
+        if not zk_conn:
+            return jsonify({
+                'success': False,
+                'message': f'মেশিনে ({device_ip}:{device_port}) কানেক্ট করা যায়নি ({last_err or "অফলাইন"})।'
+            }), 503
+        try:
+            users = zk_conn.get_users() or []
+        finally:
+            try:
+                zk_conn.disconnect()
+            except Exception:
+                pass
+
+    conn_db = get_db()
+    cur_db = conn_db.cursor()
+    imported = 0
+    found_on_machine = 0
+    for u in users:
+        pin = str(u.user_id).strip()
+        c_val = int(u.card or 0)
+        if c_val > 0:
+            found_on_machine += 1
+            res = cur_db.execute("UPDATE employees SET rfid_card_no = ? WHERE emp_id_en = ?", (str(c_val), pin))
+            if res.rowcount > 0:
+                imported += 1
+    conn_db.commit()
+    conn_db.close()
+
+    return jsonify({
+        'success': True,
+        'found_on_machine': found_on_machine,
+        'imported': imported,
+        'message': f'মেশিন ({device_ip}) থেকে মোট {found_on_machine}টি কার্ড পাওয়া গেছে এবং {imported} জন কর্মীর কার্ড সফটওয়্যারে সিঙ্ক হয়েছে।'
     })
 
 @app.route('/api/manual-attendance', methods=['GET', 'POST', 'DELETE'])
