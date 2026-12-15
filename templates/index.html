@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261214c">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261215a">
 </head>
 <body>
 
@@ -231,115 +231,207 @@
             <!-- TAB 18: EXECUTIVE HR MONITORING DASHBOARD (DEFAULT LANDING VIEW) -->
             <div id="tab-18" class="tab-pane active no-print-if-hidden">
                 <div class="dash-wrap">
-                    <!-- 1. HERO STATUS BAR & QUICK ACTIONS -->
+                    <!-- 1. CLEAN EXECUTIVE HEADER BAR & QUICK ACTIONS -->
                     <div class="dash-hero">
-                        <div>
-                            <h2 class="dash-hero-title">🏠 ফেয়ার পলি লিঃ — HR কমান্ড ও মনিটরিং ড্যাশবোর্ড</h2>
+                        <div class="dash-hero-left">
+                            <div class="dash-hero-kicker">FAIR POLY LTD. • HR OVERVIEW</div>
+                            <h2 class="dash-hero-title">HR কমান্ড ও মনিটরিং ড্যাশবোর্ড</h2>
                             <div class="dash-hero-sub">
-                                <span id="dashTodayLabel">📅 লোড হচ্ছে...</span>
-                                <span id="dashDevicePill" class="dash-pill">📡 মেশিন স্ট্যাটাস চেক হচ্ছে...</span>
-                                <span id="dashLatestPunchPill" class="dash-pill">🕒 সর্বশেষ পাঞ্চ: ...</span>
+                                <span id="dashTodayLabel" class="dash-meta-date">📅 লোড হচ্ছে...</span>
+                                <span id="dashDevicePill" class="dash-pill">মেশিন স্ট্যাটাস চেক হচ্ছে...</span>
+                                <span id="dashLatestPunchPill" class="dash-pill">সর্বশেষ পাঞ্চ: ...</span>
                             </div>
                         </div>
                         <div class="dash-hero-actions">
                             <button type="button" class="dash-action-btn primary" onclick="dashSyncNow()">⚡ লাইভ সিঙ্ক</button>
-                            <button type="button" id="btnDashPublishOnline" class="dash-action-btn" style="background:#0284c7; border-color:#38bdf8;" onclick="dashPublishToOnline()" title="লোকাল পিসির সর্বশেষ ডাটাবেজ ও পাঞ্চ অনলাইন (Render) সার্ভারে পাঠান">☁️ অনলাইন আপডেট</button>
+                            <button type="button" id="btnDashPublishOnline" class="dash-action-btn" onclick="dashPublishToOnline()" title="লোকাল পিসির সর্বশেষ ডাটাবেজ ও পাঞ্চ অনলাইন (Render) সার্ভারে পাঠান">☁️ অনলাইন আপডেট</button>
                             <button type="button" class="dash-action-btn" onclick="createNewEmployee(); switchTab(0);">➕ নতুন কর্মী</button>
                             <button type="button" class="dash-action-btn" onclick="dashOpenManualAtt()">✏️ ম্যানুয়াল ইন/আউট</button>
-                            <button type="button" class="dash-action-btn" style="background:#0891b2; border-color:#22d3ee;" onclick="switchMainModule('leave')">🏖️ লিভ ম্যানেজমেন্ট</button>
-                            <button type="button" class="dash-action-btn accent" onclick="dashGoMonthlyOT()">⏱️ মাসিক ওটি সাবটোটাল</button>
-                            <button type="button" class="dash-action-btn" onclick="loadDashboard(true)">🔄 রিফ্রেশ</button>
+                            <button type="button" class="dash-action-btn" onclick="switchMainModule('leave')">🏖️ লিভ</button>
+                            <button type="button" class="dash-action-btn" onclick="dashGoMonthlyOT()">⏱️ ওটি সাবটোটাল</button>
+                            <button type="button" class="dash-action-btn icon-only" onclick="loadDashboard(true)" title="ড্যাশবোর্ড রিফ্রেশ করুন">🔄 রিফ্রেশ</button>
                         </div>
                     </div>
 
-                    <!-- 2. 7 CLICKABLE KPI CARDS (BALANCED 4 + 3 GRID) -->
+                    <!-- 2. 7 CLEAN EXECUTIVE KPI CARDS (BALANCED 4 + 3 GRID) -->
                     <div class="dash-kpi-grid dash-kpi-grid-7">
                         <!-- Card 1: Total Workforce -->
-                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #2563eb;" onclick="openEmployeeModal()">
+                        <div class="dash-kpi-card dash-kpi-span-3" onclick="openEmployeeModal()">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">মোট কর্মী ও স্টাফ</span>
-                                <span class="dash-kpi-icon" style="background:#eff6ff; color:#2563eb;">👥</span>
+                                <span class="dash-kpi-icon tone-slate">👥</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiTotalEmp">...</div>
                             <div class="dash-kpi-meta" id="dashKpiTotalEmpMeta">ছবি সংযুক্ত: ... | তালিকা দেখুন →</div>
                         </div>
 
                         <!-- Card 2: Today Attendance -->
-                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #16a34a;" onclick="dashGoDailyAtt('')">
+                        <div class="dash-kpi-card dash-kpi-span-3" onclick="dashGoDailyAtt('')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">আজকের উপস্থিতি</span>
-                                <span class="dash-kpi-icon" style="background:#dcfce7; color:#15803d;">✅</span>
+                                <span class="dash-kpi-icon tone-emerald">✅</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiPresent">...</div>
                             <div class="dash-kpi-meta" id="dashKpiAttChips">লোড হচ্ছে...</div>
                         </div>
 
-                        <!-- Card 3: On Leave Today (NEW) -->
-                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #0891b2;" onclick="switchMainModule('leave')">
+                        <!-- Card 3: On Leave Today -->
+                        <div class="dash-kpi-card dash-kpi-span-3" onclick="switchMainModule('leave')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">আজ ছুটিতে (On Leave)</span>
-                                <span class="dash-kpi-icon" style="background:#ecfeff; color:#0e7490;">🏖️</span>
+                                <span class="dash-kpi-icon tone-sky">🏖️</span>
                             </div>
-                            <div class="dash-kpi-value" id="dashKpiOnLeave" style="color:#0e7490;">০ জন</div>
+                            <div class="dash-kpi-value" id="dashKpiOnLeave">০ জন</div>
                             <div class="dash-kpi-meta" id="dashKpiOnLeaveMeta">CL: ০ • SL: ০ • EL: ০ | লিভ ম্যানেজমেন্ট →</div>
                         </div>
 
                         <!-- Card 4: Shifts & Live Punches -->
-                        <div class="dash-kpi-card dash-kpi-span-3" style="border-top:4px solid #7c3aed;" onclick="dashGoDailyAtt('')">
+                        <div class="dash-kpi-card dash-kpi-span-3" onclick="dashGoDailyAtt('')">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">আজকের শিফট ও পাঞ্চ</span>
-                                <span class="dash-kpi-icon" style="background:#f5f3ff; color:#6d28d9;">🌙</span>
+                                <span class="dash-kpi-icon tone-indigo">🌙</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiShifts">...</div>
                             <div class="dash-kpi-meta" id="dashKpiShiftMeta">ডে / নাইট ও লাইভ পাঞ্চ →</div>
                         </div>
 
                         <!-- Card 5: Current Month OT Subtotal -->
-                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #ea580c;" onclick="dashGoMonthlyOT()">
+                        <div class="dash-kpi-card dash-kpi-span-4" onclick="dashGoMonthlyOT()">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label" id="dashKpiOtTitle">চলতি মাসের ওটি সাবটোটাল</span>
-                                <span class="dash-kpi-icon" style="background:#fff7ed; color:#c2410c;">⏱️</span>
+                                <span class="dash-kpi-icon tone-amber">⏱️</span>
                             </div>
-                            <div class="dash-kpi-value" id="dashKpiOtHours" style="color:#c2410c;">...</div>
+                            <div class="dash-kpi-value" id="dashKpiOtHours">...</div>
                             <div class="dash-kpi-meta" id="dashKpiOtMeta">মোট ওটি টাকা ও গত মাস →</div>
                         </div>
 
                         <!-- Card 6: Live MTD Payroll Snapshot (Up to Today) -->
-                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #0f766e;" onclick="dashGoLiveMtdSalary()">
+                        <div class="dash-kpi-card dash-kpi-span-4 dash-kpi-featured" onclick="dashGoLiveMtdSalary()">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label" id="dashKpiPayTitle">চলতি মাসের লাইভ বেতন (আজ পর্যন্ত)</span>
-                                <span class="dash-kpi-icon" style="background:#f0fdfa; color:#0f766e;">💰</span>
+                                <span class="dash-kpi-icon tone-teal">💰</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiPayNet" style="color:#0f766e;">...</div>
                             <div class="dash-kpi-meta" id="dashKpiPayMeta">আজ পর্যন্ত অর্জিত বেতন ও ওটি দেখুন →</div>
                         </div>
 
                         <!-- Card 7: HR Alerts & Compliance -->
-                        <div class="dash-kpi-card dash-kpi-span-4" style="border-top:4px solid #dc2626;" onclick="document.getElementById('dashAlertsPanel')?.scrollIntoView({behavior:'smooth'})">
+                        <div class="dash-kpi-card dash-kpi-span-4" onclick="document.getElementById('dashAlertsPanel')?.scrollIntoView({behavior:'smooth'})">
                             <div class="dash-kpi-top">
                                 <span class="dash-kpi-label">HR অ্যালার্ট ও মেশিন চেক</span>
-                                <span class="dash-kpi-icon" style="background:#fee2e2; color:#dc2626;">⚠️</span>
+                                <span class="dash-kpi-icon tone-rose">⚠️</span>
                             </div>
                             <div class="dash-kpi-value" id="dashKpiAlerts" style="color:#b91c1c;">...</div>
                             <div class="dash-kpi-meta" id="dashKpiAlertsMeta">অসম্পূর্ণ ফাইল ও অমিল ID →</div>
                         </div>
                     </div>
 
-                    <!-- 3. STAR PANEL: LAST 3 MONTHS TOP 10 CLEAN-IMAGE & BEST WORKERS -->
+                    <!-- 3. 2-COLUMN DAILY ANALYTICS: 7-DAY TREND CHART + SECTION BREAKDOWN -->
+                    <div class="dash-grid-2">
+                        <!-- 7-Day Trend -->
+                        <div class="dash-panel">
+                            <div class="dash-panel-header">
+                                <div>
+                                    <h3 class="dash-panel-title">গত ৭ দিনের হাজিরা ও ওটি ট্রেন্ড</h3>
+                                    <div class="dash-panel-sub">যেকোনো তারিখের বারে ক্লিক করলে ঐ দিনের হাজিরা খুলবে</div>
+                                </div>
+                                <button type="button" class="dash-link-btn" onclick="dashGoDailyAtt('')">দৈনিক হাজিরা →</button>
+                            </div>
+                            <div id="dashSevenDayChart" class="dash-bar-chart">
+                                <div style="grid-column:1/-1; text-align:center; color:#64748b; padding:30px;">লোড হচ্ছে...</div>
+                            </div>
+                            <div class="dash-chart-legend">
+                                <span><i style="background:#10b981;"></i> উপস্থিত</span>
+                                <span><i style="background:#f87171;"></i> অনুপস্থিত</span>
+                                <span><i style="background:#fbbf24;"></i> সাপ্তাহিক / সরকারি ছুটি</span>
+                            </div>
+                        </div>
+
+                        <!-- Section Breakdown -->
+                        <div class="dash-panel">
+                            <div class="dash-panel-header">
+                                <div>
+                                    <h3 class="dash-panel-title">সেকশন-ভিত্তিক লাইভ মনিটরিং</h3>
+                                    <div class="dash-panel-sub">সেকশনের নামে ক্লিক করলে ঐ সেকশনের হাজিরা ও ওটি ওপেন হবে</div>
+                                </div>
+                                <button type="button" class="dash-link-btn" onclick="dashGoMonthlyAtt()">মাসিক হাজিরা →</button>
+                            </div>
+                            <div style="overflow-x:auto;">
+                                <table class="dash-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="text-align:left;">সেকশন</th>
+                                            <th>মোট</th>
+                                            <th>উপস্থিত</th>
+                                            <th>বিলম্ব</th>
+                                            <th>অনুপস্থিত</th>
+                                            <th>চলতি মাস ওটি</th>
+                                            <th>ওটি টাকা</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="dashSectionTableBody">
+                                        <tr><td colspan="7" style="padding:20px; color:#64748b;">লোড হচ্ছে...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 4. 3-COLUMN LIVE WATCHLISTS & ALERTS -->
+                    <div class="dash-grid-3">
+                        <!-- Today Late / Absent / On Leave -->
+                        <div class="dash-panel">
+                            <div class="dash-panel-header">
+                                <h3 class="dash-panel-title">আজকের স্ট্যাটাস তালিকা</h3>
+                                <div class="dash-segmented">
+                                    <button type="button" id="dashBtnWatchLate" class="dash-seg-btn active" onclick="switchDashWatchList('late')">বিলম্ব</button>
+                                    <button type="button" id="dashBtnWatchAbsent" class="dash-seg-btn" onclick="switchDashWatchList('absent')">অনুপস্থিত</button>
+                                    <button type="button" id="dashBtnWatchLeave" class="dash-seg-btn" onclick="switchDashWatchList('leave')">ছুটি</button>
+                                </div>
+                            </div>
+                            <div id="dashWatchListBody" class="dash-scroll-list">
+                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
+                            </div>
+                        </div>
+
+                        <!-- Current Month Top OT -->
+                        <div class="dash-panel">
+                            <div class="dash-panel-header">
+                                <h3 class="dash-panel-title">চলতি মাসের শীর্ষ ওটি কর্মী</h3>
+                                <button type="button" class="dash-link-btn" onclick="dashGoMonthlyOT()">সব ওটি →</button>
+                            </div>
+                            <div id="dashTopOtBody" class="dash-scroll-list">
+                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
+                            </div>
+                        </div>
+
+                        <!-- HR & Device Alerts -->
+                        <div class="dash-panel" id="dashAlertsPanel">
+                            <div class="dash-panel-header">
+                                <h3 class="dash-panel-title">HR অ্যালার্ট ও মেশিন চেক</h3>
+                                <button type="button" class="dash-link-btn" onclick="dashGoDailyAtt('')">মেশিন সেটিংস →</button>
+                            </div>
+                            <div id="dashAlertsBody" class="dash-scroll-list">
+                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 5. PERFORMANCE PANEL: LAST 3 MONTHS TOP 10 CLEAN-IMAGE & BEST WORKERS -->
                     <div class="dash-panel dash-top10-panel">
                         <div class="dash-panel-header">
                             <div>
                                 <h3 class="dash-panel-title">
                                     <span>🏆</span>
-                                    <span>গত ৩ মাসের টপ ১০ ক্লিন ইমেজ ও সেরা পারফর্মার ওয়ার্কার</span>
-                                    <span id="dashTop10PeriodBadge" style="background:#f59e0b; color:white; font-size:11.5px; padding:2px 9px; border-radius:999px;">...</span>
+                                    <span>গত ৩ মাসের টপ ১০ ক্লিন ইমেজ ও সেরা পারফর্মার</span>
+                                    <span id="dashTop10PeriodBadge" class="dash-period-tag">...</span>
                                 </h3>
                                 <div class="dash-panel-sub" id="dashTop10Sub">
                                     সকল প্রোডাকশন সেকশন ও ফ্যাক্টরি স্টাফদের গত ৩ পূর্ণ মাসের উপস্থিতি, শূন্য অনুপস্থিতি, সময়ানুবর্তিতা ও কাজের নিষ্ঠার ভিত্তিতে র‍্যাংকিং।
                                 </div>
                             </div>
                             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                                <select id="dashTop10SectionFilter" onchange="renderDashboardTop10()" style="padding:6px 10px; border:1px solid #f59e0b; border-radius:7px; font-size:12.5px; font-weight:700; background:#ffffff; color:#78350f; cursor:pointer;">
+                                <select id="dashTop10SectionFilter" onchange="renderDashboardTop10()" class="dash-select-clean">
                                     <option value="">সকল (Production + Factory Staff)</option>
                                     <option value="Cartoon">Cartoon</option>
                                     <option value="Poly">Poly</option>
@@ -351,12 +443,16 @@
                         </div>
 
                         <div class="dash-rubric-bar">
-                            <strong>📏 মূল্যায়ন মানদণ্ড (১০০ নম্বর):</strong>
-                            <span>✅ উপস্থিতির হার: <b>৩৫</b></span> •
-                            <span>🛡️ শূন্য অনুপস্থিতি: <b>২৫</b> <span style="color:#b91c1c;">(প্রতি অনুপস্থিতিতে −৫ কাটা)</span></span> •
-                            <span>⏰ সময়ানুবর্তিতা: <b>২৫</b> <span style="color:#b45309;">(প্রতি লেটে −৩ কাটা)</span></span> •
-                            <span>⚡ নিষ্ঠা ও ধারাবাহিকতা: <b>১০</b></span> •
-                            <span>📁 পার্সোনাল ফাইল: <b>৫</b></span>
+                            <strong>মূল্যায়ন মানদণ্ড (১০০):</strong>
+                            <span>উপস্থিতির হার <b>৩৫</b></span>
+                            <span class="dash-dot">•</span>
+                            <span>শূন্য অনুপস্থিতি <b>২৫</b> <small>(প্রতি অনুপস্থিতিতে −৫)</small></span>
+                            <span class="dash-dot">•</span>
+                            <span>সময়ানুবর্তিতা <b>২৫</b> <small>(প্রতি লেটে −৩)</small></span>
+                            <span class="dash-dot">•</span>
+                            <span>নিষ্ঠা <b>১০</b></span>
+                            <span class="dash-dot">•</span>
+                            <span>পার্সোনাল ফাইল <b>৫</b></span>
                         </div>
 
                         <div style="overflow-x:auto;">
@@ -381,101 +477,13 @@
                         </div>
                     </div>
 
-                    <!-- 4. 2-COLUMN ANALYTICS: 7-DAY TREND CHART + SECTION BREAKDOWN -->
-                    <div class="dash-grid-2">
-                        <!-- 7-Day Trend -->
-                        <div class="dash-panel">
-                            <div class="dash-panel-header">
-                                <div>
-                                    <h3 class="dash-panel-title">📊 গত ৭ দিনের হাজিরা ও ওটি ট্রেন্ড</h3>
-                                    <div class="dash-panel-sub">যেকোনো তারিখের বারে ক্লিক করলে ঐ দিনের হাজিরা খুলবে</div>
-                                </div>
-                                <button type="button" class="dash-link-btn" onclick="dashGoDailyAtt('')">দৈনিক হাজিরা →</button>
-                            </div>
-                            <div id="dashSevenDayChart" class="dash-bar-chart">
-                                <div style="grid-column:1/-1; text-align:center; color:#64748b; padding:30px;">লোড হচ্ছে...</div>
-                            </div>
-                            <div style="display:flex; gap:14px; justify-content:center; margin-top:10px; font-size:11.5px; color:#475569;">
-                                <span><span style="display:inline-block; width:10px; height:10px; background:#16a34a; border-radius:2px;"></span> উপস্থিত</span>
-                                <span><span style="display:inline-block; width:10px; height:10px; background:#ef4444; border-radius:2px;"></span> অনুপস্থিত</span>
-                                <span><span style="display:inline-block; width:10px; height:10px; background:#f59e0b; border-radius:2px;"></span> শুক্রবার ছুটি</span>
-                            </div>
-                        </div>
-
-                        <!-- Section Breakdown -->
-                        <div class="dash-panel">
-                            <div class="dash-panel-header">
-                                <div>
-                                    <h3 class="dash-panel-title">🏭 সেকশন-ভিত্তিক লাইভ মনিটরিং</h3>
-                                    <div class="dash-panel-sub">সেকশনের নামে ক্লিক করলে ঐ সেকশনের হাজিরা / ওটি ওপেন হবে</div>
-                                </div>
-                                <button type="button" class="dash-link-btn" onclick="dashGoMonthlyAtt()">মাসিক হাজিরা →</button>
-                            </div>
-                            <div style="overflow-x:auto;">
-                                <table class="dash-table">
-                                    <thead>
-                                        <tr>
-                                            <th style="text-align:left;">সেকশন</th>
-                                            <th>মোট</th>
-                                            <th style="color:#15803d;">উপস্থিত</th>
-                                            <th style="color:#b45309;">বিলম্ব</th>
-                                            <th style="color:#b91c1c;">অনুপস্থিত</th>
-                                            <th style="color:#c2410c;">চলতি মাস ওটি</th>
-                                            <th style="color:#92400e;">ওটি টাকা</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="dashSectionTableBody">
-                                        <tr><td colspan="7" style="padding:20px; color:#64748b;">লোড হচ্ছে...</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 5. 3-COLUMN LIVE WATCHLISTS & ALERTS -->
-                    <div class="dash-grid-3">
-                        <!-- Today Late / Absent / On Leave -->
-                        <div class="dash-panel">
-                            <div class="dash-panel-header">
-                                <h3 class="dash-panel-title">⏰ আজকের বিলম্ব, অনুপস্থিত ও ছুটি</h3>
-                                <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                                    <button type="button" id="dashBtnWatchLate" class="dash-link-btn" style="background:#fef3c7; border-color:#f59e0b; color:#92400e;" onclick="switchDashWatchList('late')">বিলম্ব</button>
-                                    <button type="button" id="dashBtnWatchAbsent" class="dash-link-btn" onclick="switchDashWatchList('absent')">অনুপস্থিত</button>
-                                    <button type="button" id="dashBtnWatchLeave" class="dash-link-btn" onclick="switchDashWatchList('leave')">🏖️ ছুটি</button>
-                                </div>
-                            </div>
-                            <div id="dashWatchListBody" style="max-height:245px; overflow-y:auto;">
-                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
-                            </div>
-                        </div>
-
-                        <!-- Current Month Top OT -->
-                        <div class="dash-panel">
-                            <div class="dash-panel-header">
-                                <h3 class="dash-panel-title">⚡ চলতি মাসের শীর্ষ ওটি কর্মী</h3>
-                                <button type="button" class="dash-link-btn" onclick="dashGoMonthlyOT()">সব ওটি →</button>
-                            </div>
-                            <div id="dashTopOtBody" style="max-height:245px; overflow-y:auto;">
-                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
-                            </div>
-                        </div>
-
-                        <!-- HR & Device Alerts -->
-                        <div class="dash-panel" id="dashAlertsPanel">
-                            <div class="dash-panel-header">
-                                <h3 class="dash-panel-title">⚠️ HR অ্যালার্ট ও মেশিন চেক</h3>
-                                <button type="button" class="dash-link-btn" onclick="dashGoDailyAtt('')">মেশিন সেটিংস →</button>
-                            </div>
-                            <div id="dashAlertsBody" style="max-height:245px; overflow-y:auto;">
-                                <div style="color:#64748b; font-size:12px; padding:12px;">লোড হচ্ছে...</div>
-                            </div>
-                        </div>
-                    </div>
-
                     <!-- 6. QUICK FORM & REPORT SHORTCUTS -->
                     <div class="dash-panel">
                         <div class="dash-panel-header" style="margin-bottom:12px;">
-                            <h3 class="dash-panel-title">⚡ কুইক ফরম ও রিপোর্ট শর্টকাট (১-ক্লিকে সরাসরি যান)</h3>
+                            <div>
+                                <h3 class="dash-panel-title">কুইক ফরম ও রিপোর্ট শর্টকাট</h3>
+                                <div class="dash-panel-sub">এক ক্লিকে প্রয়োজনীয় ফরম, রেজিস্টার ও মাসিক রিপোর্টে যান</div>
+                            </div>
                         </div>
                         <div class="dash-shortcuts-grid">
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(0)"><span>📋</span><span>০১ মাস্টার এন্ট্রি ফরম</span></button>
@@ -483,13 +491,13 @@
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(4)"><span>🪪</span><span>০৫ পরিচয়পত্র (ID Card)</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(6)"><span>⭐</span><span>০৭ কর্মদক্ষতা মূল্যায়ন</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchTab(17)"><span>📝</span><span>১৬ ছুটির আবেদন পত্র</span></button>
-                            <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('leave')"><span>🏖️</span><span>লিভ ম্যানেজমেন্ট ও অনুমোদন</span></button>
+                            <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('leave')"><span>🏖️</span><span>লিভ ম্যানেজমেন্ট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="openHolidayCalendarTab()"><span>🎉</span><span>সরকারি ও ফ্যাক্টরি হলিডে</span></button>
+                            <button type="button" class="dash-shortcut-tile" onclick="dashGoLiveMtdSalary()"><span>⚡</span><span>আজ পর্যন্ত লাইভ বেতন</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="switchMainModule('salary')"><span>💵</span><span>মাসিক স্যালারি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('ot')"><span>🧾</span><span>পেরোল ওটি শিট</span></button>
-                            <button type="button" class="dash-shortcut-tile" onclick="dashGoPayrollSub('summary')"><span>📑</span><span>ফাইনাল সামারি শিট</span></button>
                             <button type="button" class="dash-shortcut-tile" onclick="dashGoMonthlyAtt()"><span>🗓️</span><span>পুরো মাসের হাজিরা শিট</span></button>
-                            <button type="button" class="dash-shortcut-tile" onclick="dashGoMonthlyOT()"><span>⏱️</span><span>মাসিক ওটি সাবটোটাল</span></button>
+                            <button type="button" class="dash-shortcut-tile" onclick="openZkCardModal()"><span>💳</span><span>পাঞ্চ কার্ড এন্ট্রি</span></button>
                         </div>
                     </div>
                 </div>
@@ -4328,7 +4336,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261215b"></script>
+    <script src="/static/js/app.js?v=20261215c"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

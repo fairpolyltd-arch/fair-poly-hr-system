@@ -6310,14 +6310,19 @@ function switchDashWatchList(mode) {
     const bLate = document.getElementById('dashBtnWatchLate');
     const bAbs = document.getElementById('dashBtnWatchAbsent');
     const bLeave = document.getElementById('dashBtnWatchLeave');
-    const resetBtn = (b) => { if (b) { b.style.background = '#f1f5f9'; b.style.borderColor = '#cbd5e1'; b.style.color = '#1e293b'; } };
-    resetBtn(bLate); resetBtn(bAbs); resetBtn(bLeave);
+    [bLate, bAbs, bLeave].forEach(b => {
+        if (!b) return;
+        b.classList.remove('active');
+        b.style.background = '';
+        b.style.borderColor = '';
+        b.style.color = '';
+    });
     if (currentDashWatchMode === 'absent') {
-        if (bAbs) { bAbs.style.background = '#fee2e2'; bAbs.style.borderColor = '#ef4444'; bAbs.style.color = '#991b1b'; }
+        if (bAbs) bAbs.classList.add('active');
     } else if (currentDashWatchMode === 'leave') {
-        if (bLeave) { bLeave.style.background = '#ecfeff'; bLeave.style.borderColor = '#0891b2'; bLeave.style.color = '#0e7490'; }
+        if (bLeave) bLeave.classList.add('active');
     } else {
-        if (bLate) { bLate.style.background = '#fef3c7'; bLate.style.borderColor = '#f59e0b'; bLate.style.color = '#92400e'; }
+        if (bLate) bLate.classList.add('active');
     }
     renderDashboardWatchList();
 }
