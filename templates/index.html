@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ফেয়ার পলি লিঃ - HR & Personal File Management System</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261215a">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261219g">
 </head>
 <body>
 
@@ -24,13 +24,13 @@
         </div>
 
         <div class="nav-center">
-            <div class="search-box-wrapper" style="position:relative; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <select id="searchDeptFilter" onchange="onSearchDeptChange()" title="ডিপার্টমেন্ট / সেকশন অনুযায়ী খুঁজুন" style="background:#1e293b; color:#f8fafc; border:1px solid #334155; border-radius:20px; padding:7px 12px; font-size:13px; outline:none; cursor:pointer; max-width:160px;">
-                    <option value="all">সকল ডিপার্টমেন্ট</option>
+            <div class="search-box-wrapper nav-search-pill">
+                <select id="searchDeptFilter" onchange="onSearchDeptChange()" title="ডিপার্টমেন্ট / সেকশন অনুযায়ী খুঁজুন" class="nav-dept-select">
+                    <option value="all">সকল সেকশন</option>
                 </select>
                 <div class="search-box">
                     <span class="search-icon">🔍</span>
-                    <input type="text" id="employeeSearch" placeholder="আইডি, নাম বা সেকশন দিয়ে খুঁজুন..." oninput="handleSearch(this.value)" onfocus="handleSearch(this.value)" autocomplete="off">
+                    <input type="text" id="employeeSearch" placeholder="আইডি, নাম বা সেকশন খুঁজুন..." oninput="handleSearch(this.value)" onfocus="handleSearch(this.value)" autocomplete="off">
                 </div>
                 <div id="searchDropdown" class="search-dropdown-menu" style="display:none; position:absolute; top:calc(100% + 6px); left:0; width:380px; max-width:95vw; max-height:400px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 25px rgba(0,0,0,0.2); z-index:9999;">
                     <!-- Auto populated search results -->
@@ -39,29 +39,29 @@
         </div>
 
         <div class="nav-right">
-            <button class="btn btn-secondary" onclick="openFactoryModal()">
-                <span>⚙️</span> ফ্যাক্টরি সেটআপ
+            <button class="btn nav-btn nav-btn-ghost" onclick="openFactoryModal()" title="ফ্যাক্টরি সেটআপ ও লোগো পরিবর্তন">
+                <span>⚙️</span> সেটআপ
             </button>
-            <button class="btn btn-secondary" onclick="openEmployeeModal()">
-                <span>👥</span> কর্মী তালিকা (<span id="empTotalCount">0</span>)
+            <button class="btn nav-btn nav-btn-ghost" onclick="openEmployeeModal()" title="সকল কর্মী তালিকা দেখুন">
+                <span>👥</span> কর্মী <span class="nav-count-badge" id="empTotalCount">0</span>
             </button>
-            <button class="btn btn-primary" onclick="createNewEmployee()">
-                <span>➕</span> নতুন এন্ট্রি
+            <button class="btn nav-btn btn-primary" onclick="createNewEmployee()" title="নতুন কর্মী এন্ট্রি করুন">
+                <span>➕</span> নতুন
             </button>
-            <button class="btn btn-success" onclick="saveEmployeeData()">
-                <span>💾</span> সংরক্ষণ
+            <button class="btn nav-btn btn-success" onclick="saveEmployeeData()" title="বর্তমান তথ্য সংরক্ষণ করুন">
+                <span>💾</span> সেভ
             </button>
-            <button class="btn btn-secondary" onclick="transferCurrentEmployeeToMachine()" title="বর্তমান কর্মীর ID, নাম ও RFID কার্ড ZKTeco মেশিনে পাঠান" style="background:#0f766e; color:white; border-color:#0f766e;">
-                <span>📤</span> মেশিনে ID পাঠান
+            <button class="btn nav-btn nav-btn-teal" onclick="transferCurrentEmployeeToMachine()" title="বর্তমান কর্মীর ID, নাম ও RFID কার্ড ZKTeco মেশিনে পাঠান">
+                <span>📤</span> মেশিন ID
             </button>
-            <button class="btn btn-secondary" onclick="openZkCardModal()" title="RFID / Proximity পাঞ্চ কার্ড এন্ট্রি করে মেশিনে পাঠান" style="background:#0369a1; color:white; border-color:#0369a1;">
-                <span>💳</span> কার্ড এন্ট্রি
+            <button class="btn nav-btn nav-btn-sky" onclick="openZkCardModal()" title="RFID / Proximity পাঞ্চ কার্ড এন্ট্রি করে মেশিনে পাঠান">
+                <span>💳</span> কার্ড
             </button>
-            <button class="btn btn-print" onclick="window.print()">
+            <button class="btn nav-btn btn-print" onclick="window.print()" title="বর্তমান ফরম প্রিন্ট করুন">
                 <span>🖨️</span> প্রিন্ট
             </button>
-            <button class="btn btn-outline" onclick="printAllDocuments()">
-                <span>📑</span> সব ফরম প্রিন্ট
+            <button class="btn nav-btn btn-outline" onclick="printAllDocuments()" title="একসাথে সব ফরম প্রিন্ট করুন">
+                <span>📑</span> সব প্রিন্ট
             </button>
         </div>
     </header>
