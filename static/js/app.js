@@ -7808,3 +7808,538 @@ async function openSelectedEmpForm16FromHub() {
         address: document.getElementById('lmAddress')?.value || ''
     });
 }
+
+// ---------------------------------------------------------------------
+// 22. BOSS / MANAGEMENT ATTENDANCE REPORT PRINT (PRESENT / ABSENT / ALL)
+// ---------------------------------------------------------------------
+
+let bossAttReportMode = 'absent';
+let bossAttReportData = null;
+
+function _bossEsc(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function _bossFormatDateBn(dateStr) {
+    if (!dateStr) return '-';
+    const parts = String(dateStr).split('-');
+    if (parts.length !== 3) return dateStr;
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    const d = parseInt(parts[2], 10);
+    const dt = new Date(y, m - 1, d);
+    const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const daysBn = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+    const wd = !isNaN(dt.getTime()) ? daysBn[dt.getDay()] : '';
+    return `${String(d).padStart(2, '0')} ${monthsEn[m - 1] || m} ${y}${wd ? ` (${wd})` : ''}`;
+}
+
+function _bossSectionSortKey(sec) {
+    const order = ['head office', 'factory staff', 'cartoon', 'poly', 'jacquard', 'crochet'];
+    const low = String(sec || '').trim().toLowerCase();
+    const idx = order.indexOf(low);
+    return idx >= 0 ? `0${idx}_${low}` : `99_${low}`;
+}
+
+function _updateBossModePillsUI() {
+    const activeColors = {
+        present: { bg: '#15803d', border: '#15803d', color: '#ffffff' },
+        absent: { bg: '#dc2626', border: '#dc2626', color: '#ffffff' },
+        all: { bg: '#1d4ed8', border: '#1d4ed8', color: '#ffffff' },
+        late: { bg: '#d97706', border: '#d97706', color: '#ffffff' },
+        night_pending: { bg: '#6d28d9', border: '#6d28d9', color: '#ffffff' }
+    };
+    const idleColors = {
+        present: { bg: '#ffffff', border: '#16a34a', color: '#15803d' },
+        absent: { bg: '#ffffff', border: '#dc2626', color: '#b91c1c' },
+        all: { bg: '#ffffff', border: '#1d4ed8', color: '#1d4ed8' },
+        late: { bg: '#ffffff', border: '#d97706', color: '#b45309' },
+        night_pending: { bg: '#ffffff', border: '#7c3aed', color: '#6d28d9' }
+    };
+    document.querySelectorAll('.boss-rep-pill').forEach(btn => {
+        const m = btn.getAttribute('data-mode');
+        const c = (m === bossAttReportMode) ? activeColors[m] : idleColors[m];
+        if (c) {
+            btn.style.background = c.bg;
+            btn.style.borderColor = c.border;
+            btn.style.color = c.color;
+        }
+    });
+}
+
+function setBossAttReportMode(mode) {
+    bossAttReportMode = mode || 'absent';
+    _updateBossModePillsUI();
+    renderBossAttReportPreview();
+}
+
+async function openBossAttReportModal(defaultMode) {
+    const modal = document.getElementById('bossAttReportModal');
+    if (!modal) return;
+    bossAttReportMode = defaultMode || 'absent';
+    _updateBossModePillsUI();
+
+    const dateInput = document.getElementById('bossRepDateInput');
+    const dailyDateInput = document.getElementById('dailyAttDateInput');
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    const targetDate = (dailyDateInput && dailyDateInput.value) ? dailyDateInput.value : todayStr;
+    if (dateInput) dateInput.value = targetDate;
+
+    modal.style.display = 'flex';
+    await loadBossAttReportDate(document.getElementById('dailyAttSectionFilter')?.value || '');
+}
+
+function closeBossAttReportModal(event) {
+    if (event && event.target && event.target.id !== 'bossAttReportModal') return;
+    const modal = document.getElementById('bossAttReportModal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function loadBossAttReportDate(preselectSection) {
+    const paper = document.getElementById('bossAttPreviewPaper');
+    const dateVal = document.getElementById('bossRepDateInput')?.value || new Date().toLocaleDateString('en-CA');
+    if (paper) {
+        paper.innerHTML = `<div style="text-align:center; padding:36px; color:#2563eb; font-weight:600;">⏳ ${_bossEsc(dateVal)} তারিখের হাজিরা রিপোর্ট লোড হচ্ছে...</div>`;
+    }
+    try {
+        const res = await fetch(`/api/daily-attendance?date=${encodeURIComponent(dateVal)}`);
+        const data = await res.json();
+        if (!data || !data.success) {
+            if (paper) paper.innerHTML = `<div style="text-align:center; padding:30px; color:#dc2626;">❌ ডাটা লোড করা যায়নি।</div>`;
+            return;
+        }
+        bossAttReportData = data;
+        // Populate section dropdown
+        const secSel = document.getElementById('bossRepSectionFilter');
+        if (secSel) {
+            const prev = (typeof preselectSection === 'string') ? preselectSection : secSel.value;
+            const secs = Array.from(new Set((data.records || []).map(r => (r.section || 'Other').trim()).filter(Boolean)))
+                .sort((a, b) => _bossSectionSortKey(a).localeCompare(_bossSectionSortKey(b)));
+            secSel.innerHTML = `<option value="">সকল সেকশন (All Sections)</option>` +
+                secs.map(s => `<option value="${_bossEsc(s)}">${_bossEsc(s)}</option>`).join('');
+            if (prev && secs.includes(prev)) secSel.value = prev;
+        }
+        renderBossAttReportPreview();
+    } catch (err) {
+        console.error('Boss report load error:', err);
+        if (paper) paper.innerHTML = `<div style="text-align:center; padding:30px; color:#dc2626;">❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।</div>`;
+    }
+}
+
+function _buildBossAttReportInnerHtml() {
+    if (!bossAttReportData || !bossAttReportData.records) {
+        return { html: '<div style="text-align:center; padding:30px; color:#64748b;">কোনো ডাটা পাওয়া যায়নি।</div>', count: 0, title: 'Daily Attendance Report' };
+    }
+
+    const allRecs = bossAttReportData.records || [];
+    const selSec = (document.getElementById('bossRepSectionFilter')?.value || '').trim();
+    const groupBySec = document.getElementById('bossRepGroupBySection')?.checked !== false;
+    const includeSummary = document.getElementById('bossRepIncludeSummary')?.checked !== false;
+    const includeSign = document.getElementById('bossRepIncludeSign')?.checked !== false;
+    const reportDate = bossAttReportData.date || document.getElementById('bossRepDateInput')?.value || '';
+
+    // Filter by section first (scope for KPIs & section summary)
+    const scopedRecs = selSec
+        ? allRecs.filter(r => String(r.section || '').trim() === selSec)
+        : allRecs;
+
+    // Filter by selected report mode
+    const modeConfig = {
+        present: {
+            bn: 'দৈনিক উপস্থিত কর্মীদের তালিকা',
+            en: 'DAILY PRESENT EMPLOYEE REPORT',
+            accent: '#15803d',
+            bgTint: '#f0fdf4',
+            filter: r => r.status === 'Present' || r.status === 'Late'
+        },
+        absent: {
+            bn: 'দৈনিক অনুপস্থিত কর্মীদের তালিকা',
+            en: 'DAILY ABSENT EMPLOYEE REPORT',
+            accent: '#b91c1c',
+            bgTint: '#fef2f2',
+            filter: r => r.status === 'Absent'
+        },
+        all: {
+            bn: 'সম্পূর্ণ দৈনিক হাজিরা রিপোর্ট',
+            en: 'COMPLETE DAILY ATTENDANCE REPORT',
+            accent: '#1e3a8a',
+            bgTint: '#eff6ff',
+            filter: () => true
+        },
+        late: {
+            bn: 'দৈনিক বিলম্ব (Late) কর্মীদের তালিকা',
+            en: 'DAILY LATE ARRIVAL REPORT',
+            accent: '#b45309',
+            bgTint: '#fffbeb',
+            filter: r => r.status === 'Late'
+        },
+        night_pending: {
+            bn: 'আজকের নাইট শিফট (রাত ৮টায়) কর্মীদের তালিকা',
+            en: 'TODAY SCHEDULED NIGHT SHIFT REPORT',
+            accent: '#6d28d9',
+            bgTint: '#f5f3ff',
+            filter: r => r.status === 'NightPending'
+        }
+    };
+    const cfg = modeConfig[bossAttReportMode] || modeConfig.absent;
+    const listRecs = scopedRecs.filter(cfg.filter);
+
+    // Compute scoped KPI totals
+    let kTotal = scopedRecs.length, kPresent = 0, kLate = 0, kNightPending = 0, kLeave = 0, kAbsent = 0, kOff = 0;
+    const secStats = {};
+    scopedRecs.forEach(r => {
+        const sec = (r.section || 'Other').trim();
+        if (!secStats[sec]) secStats[sec] = { total: 0, present: 0, late: 0, nightPending: 0, leave: 0, absent: 0, off: 0 };
+        secStats[sec].total++;
+        if (r.status === 'Present') { kPresent++; secStats[sec].present++; }
+        else if (r.status === 'Late') { kPresent++; kLate++; secStats[sec].present++; secStats[sec].late++; }
+        else if (r.status === 'NightPending') { kNightPending++; secStats[sec].nightPending++; }
+        else if (r.status === 'Leave') { kLeave++; secStats[sec].leave++; }
+        else if (r.status === 'Absent') { kAbsent++; secStats[sec].absent++; }
+        else { kOff++; secStats[sec].off++; }
+    });
+    const denom = Math.max(1, kTotal - kNightPending - kOff);
+    const attPct = ((kPresent / denom) * 100).toFixed(1);
+
+    // Print time
+    const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const companyEn = document.querySelector('.printFactoryNameEn')?.innerText?.trim() || 'FAIR POLY LTD.';
+    const companyBn = document.querySelector('.printFactoryNameBn')?.innerText?.trim() || 'ফেয়ার পলি লিঃ';
+
+    // Section Summary Table HTML
+    let secSummaryHtml = '';
+    if (includeSummary && Object.keys(secStats).length > 0) {
+        const sortedSecs = Object.keys(secStats).sort((a, b) => _bossSectionSortKey(a).localeCompare(_bossSectionSortKey(b)));
+        const secRows = sortedSecs.map(sec => {
+            const s = secStats[sec];
+            const sDenom = Math.max(1, s.total - s.nightPending - s.off);
+            const sPct = (s.total - s.nightPending - s.off) > 0 ? `${((s.present / sDenom) * 100).toFixed(0)}%` : '—';
+            return `
+                <tr>
+                    <td style="text-align:left; font-weight:700;">${_bossEsc(sec)}</td>
+                    <td>${s.total}</td>
+                    <td style="color:#15803d; font-weight:700;">${s.present}</td>
+                    <td style="color:#b45309;">${s.late}</td>
+                    <td style="color:#6d28d9;">${s.nightPending}</td>
+                    <td style="color:#0369a1;">${s.leave}</td>
+                    <td style="color:#b91c1c; font-weight:700;">${s.absent}</td>
+                    <td style="font-weight:700;">${sPct}</td>
+                </tr>`;
+        }).join('');
+        secSummaryHtml = `
+            <div class="br-sec-summary">
+                <div class="br-subhead">সেকশনভিত্তিক সারসংক্ষেপ (Section-wise Summary)</div>
+                <table class="br-table br-summary-table">
+                    <thead>
+                        <tr>
+                            <th style="text-align:left;">সেকশন (Section)</th>
+                            <th>মোট কর্মী</th>
+                            <th>উপস্থিত</th>
+                            <th>বিলম্ব</th>
+                            <th>নাইট (রাত ৮টায়)</th>
+                            <th>ছুটি</th>
+                            <th>অনুপস্থিত</th>
+                            <th>উপস্থিতি %</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${secRows}
+                        <tr class="br-total-row">
+                            <td style="text-align:left;">সর্বমোট (Total)</td>
+                            <td>${kTotal}</td>
+                            <td style="color:#15803d;">${kPresent}</td>
+                            <td style="color:#b45309;">${kLate}</td>
+                            <td style="color:#6d28d9;">${kNightPending}</td>
+                            <td style="color:#0369a1;">${kLeave}</td>
+                            <td style="color:#b91c1c;">${kAbsent}</td>
+                            <td>${attPct}%</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>`;
+    }
+
+    // Build Main List Table
+    const isAbsentLike = (bossAttReportMode === 'absent' || bossAttReportMode === 'night_pending');
+    const colCount = isAbsentLike ? 8 : 9;
+
+    const renderStatusText = (r) => {
+        if (r.status === 'Present') return `<span class="br-badge br-b-green">উপস্থিত</span>`;
+        if (r.status === 'Late') return `<span class="br-badge br-b-amber">বিলম্ব (Late)</span>`;
+        if (r.status === 'NightPending') return `<span class="br-badge br-b-purple">নাইট (রাত ৮টায়)</span>`;
+        if (r.status === 'Leave') return `<span class="br-badge br-b-sky">${_bossEsc(r.status_bn || 'ছুটি')}</span>`;
+        if (r.status === 'Holiday') return `<span class="br-badge br-b-purple">${_bossEsc(r.status_bn || 'হলিডে')}</span>`;
+        if (r.status === 'Weekend') return `<span class="br-badge br-b-sky">সাপ্তাহিক ছুটি</span>`;
+        return `<span class="br-badge br-b-red">অনুপস্থিত</span>`;
+    };
+
+    const renderShiftText = (r) => {
+        if (r.is_friday_duty) return 'শুক্রবার ডিউটি';
+        if (r.shift_type === 'Night') return 'নাইট শিফট';
+        if (r.shift_type === 'Day') return 'ডে শিফট';
+        return '—';
+    };
+
+    const buildRowHtml = (r, sl) => {
+        if (isAbsentLike) {
+            const noteText = r.manual_note ? _bossEsc(r.manual_note) : '';
+            return `
+                <tr>
+                    <td>${sl}</td>
+                    <td style="font-weight:700;">${_bossEsc(r.card_no)}</td>
+                    <td style="text-align:left; font-weight:600;">${_bossEsc(r.name)}</td>
+                    <td style="text-align:left;">${_bossEsc(r.designation || '-')}</td>
+                    <td>${_bossEsc(r.section || '-')}</td>
+                    <td>${renderShiftText(r)}</td>
+                    <td>${renderStatusText(r)}</td>
+                    <td style="text-align:left; color:#475569; min-width:110px;">${noteText}</td>
+                </tr>`;
+        }
+        return `
+            <tr>
+                <td>${sl}</td>
+                <td style="font-weight:700;">${_bossEsc(r.card_no)}</td>
+                <td style="text-align:left; font-weight:600;">${_bossEsc(r.name)}</td>
+                <td style="text-align:left;">${_bossEsc(r.designation || '-')}</td>
+                <td>${_bossEsc(r.section || '-')}</td>
+                <td>${renderShiftText(r)}</td>
+                <td style="font-weight:600; white-space:nowrap;">${_bossEsc(r.in_time || '—')}</td>
+                <td style="font-weight:600; white-space:nowrap;">${_bossEsc(r.out_time || '—')}</td>
+                <td>${renderStatusText(r)}</td>
+            </tr>`;
+    };
+
+    let mainBodyHtml = '';
+    if (listRecs.length === 0) {
+        mainBodyHtml = `<tr><td colspan="${colCount}" style="padding:20px; color:#64748b; text-align:center; font-weight:600;">এই তালিকায় কোনো কর্মী নেই (০ জন)।</td></tr>`;
+    } else if (groupBySec && !selSec) {
+        const grouped = {};
+        listRecs.forEach(r => {
+            const sec = (r.section || 'Other').trim();
+            if (!grouped[sec]) grouped[sec] = [];
+            grouped[sec].push(r);
+        });
+        const sortedSecs = Object.keys(grouped).sort((a, b) => _bossSectionSortKey(a).localeCompare(_bossSectionSortKey(b)));
+        let globalSl = 1;
+        sortedSecs.forEach(sec => {
+            const grp = grouped[sec].sort((a, b) => (parseInt(a.card_no, 10) || 0) - (parseInt(b.card_no, 10) || 0));
+            mainBodyHtml += `
+                <tr class="br-group-row">
+                    <td colspan="${colCount}" style="text-align:left; font-weight:700; padding:5px 8px;">
+                        ▶ সেকশন: ${_bossEsc(sec)} — মোট ${grp.length} জন
+                    </td>
+                </tr>`;
+            grp.forEach(r => {
+                mainBodyHtml += buildRowHtml(r, globalSl++);
+            });
+        });
+    } else {
+        const sortedList = [...listRecs].sort((a, b) => (parseInt(a.card_no, 10) || 0) - (parseInt(b.card_no, 10) || 0));
+        sortedList.forEach((r, idx) => {
+            mainBodyHtml += buildRowHtml(r, idx + 1);
+        });
+    }
+
+    const mainHeadHtml = isAbsentLike
+        ? `<tr>
+                <th style="width:32px;">ক্রমিক</th>
+                <th style="width:58px;">কার্ড নং</th>
+                <th style="text-align:left;">কর্মীর নাম (Name)</th>
+                <th style="text-align:left;">পদবী (Designation)</th>
+                <th style="width:82px;">সেকশন</th>
+                <th style="width:74px;">শিফট</th>
+                <th style="width:82px;">স্ট্যাটাস</th>
+                <th style="width:120px;">মন্তব্য / কারণ</th>
+           </tr>`
+        : `<tr>
+                <th style="width:30px;">ক্রমিক</th>
+                <th style="width:55px;">কার্ড নং</th>
+                <th style="text-align:left;">কর্মীর নাম (Name)</th>
+                <th style="text-align:left;">পদবী (Designation)</th>
+                <th style="width:78px;">সেকশন</th>
+                <th style="width:68px;">শিফট</th>
+                <th style="width:68px;">ইন টাইম</th>
+                <th style="width:68px;">আউট টাইম</th>
+                <th style="width:84px;">স্ট্যাটাস</th>
+           </tr>`;
+
+    const signHtml = includeSign ? `
+        <div class="br-sign-grid">
+            <div class="br-sign-box">
+                <div class="br-sign-line"></div>
+                <div class="br-sign-title">প্রস্তুতকারী (Prepared By)</div>
+                <div class="br-sign-sub">HR &amp; Admin Department</div>
+            </div>
+            <div class="br-sign-box">
+                <div class="br-sign-line"></div>
+                <div class="br-sign-title">যাচাইকারী (Checked By)</div>
+                <div class="br-sign-sub">Factory / Production Manager</div>
+            </div>
+            <div class="br-sign-box">
+                <div class="br-sign-line"></div>
+                <div class="br-sign-title">অনুমোদনকারী (Approved By)</div>
+                <div class="br-sign-sub">Managing Director / GM</div>
+            </div>
+        </div>` : '';
+
+    const fullHtml = `
+        <div class="br-sheet">
+            <div class="br-header">
+                <div class="br-co-en">${_bossEsc(companyEn)}</div>
+                <div class="br-co-bn">${_bossEsc(companyBn)} • কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</div>
+                <div class="br-title-bar" style="border-color:${cfg.accent}; background:${cfg.bgTint}; color:${cfg.accent};">
+                    ${cfg.bn} (${cfg.en})
+                </div>
+                <div class="br-meta-row">
+                    <span><strong>তারিখ:</strong> ${_bossEsc(_bossFormatDateBn(reportDate))}</span>
+                    <span><strong>সেকশন:</strong> ${_bossEsc(selSec || 'সকল সেকশন (All)')}</span>
+                    <span><strong>তালিকায় মোট:</strong> ${listRecs.length} জন</span>
+                    <span><strong>প্রিন্ট সময়:</strong> ${_bossEsc(nowTime)}</span>
+                </div>
+            </div>
+
+            <div class="br-kpi-strip">
+                <div class="br-kpi"><span class="br-kpi-l">মোট কর্মী</span><span class="br-kpi-v">${kTotal}</span></div>
+                <div class="br-kpi" style="border-top:2.5px solid #15803d;"><span class="br-kpi-l">উপস্থিত (${attPct}%)</span><span class="br-kpi-v" style="color:#15803d;">${kPresent}</span></div>
+                <div class="br-kpi" style="border-top:2.5px solid #d97706;"><span class="br-kpi-l">বিলম্ব (Late)</span><span class="br-kpi-v" style="color:#b45309;">${kLate}</span></div>
+                <div class="br-kpi" style="border-top:2.5px solid #7c3aed;"><span class="br-kpi-l">নাইট (রাত ৮টায়)</span><span class="br-kpi-v" style="color:#6d28d9;">${kNightPending}</span></div>
+                <div class="br-kpi" style="border-top:2.5px solid #0284c7;"><span class="br-kpi-l">ছুটি (Leave)</span><span class="br-kpi-v" style="color:#0369a1;">${kLeave}</span></div>
+                <div class="br-kpi" style="border-top:2.5px solid #dc2626;"><span class="br-kpi-l">অনুপস্থিত (Absent)</span><span class="br-kpi-v" style="color:#b91c1c;">${kAbsent}</span></div>
+            </div>
+
+            ${secSummaryHtml}
+
+            <div class="br-subhead">${cfg.bn} — মোট ${listRecs.length} জন</div>
+            <table class="br-table">
+                <thead>${mainHeadHtml}</thead>
+                <tbody>${mainBodyHtml}</tbody>
+            </table>
+
+            ${signHtml}
+        </div>`;
+
+    return { html: fullHtml, count: listRecs.length, title: `${cfg.en} - ${reportDate}` };
+}
+
+function _getBossAttReportCss(forIframe) {
+    const iframeOnly = forIframe ? `
+        @page { size: A4 portrait; margin: 10mm 9mm; }
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', 'Nirmala UI', 'Kalpurush', 'Noto Sans Bengali', Arial, sans-serif;
+            margin: 0; padding: 0; color: #0f172a; background: #ffffff;
+            -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        }` : '';
+    return `${iframeOnly}
+        .br-sheet { width: 100%; font-size: 11px; line-height: 1.35; color: #0f172a; font-family: 'Segoe UI', 'Nirmala UI', 'Kalpurush', 'Noto Sans Bengali', Arial, sans-serif; }
+        .br-sheet * { box-sizing: border-box; }
+        .br-header { text-align: center; margin-bottom: 10px; }
+        .br-co-en { font-size: 18px; font-weight: 800; letter-spacing: 0.6px; color: #0f172a; text-transform: uppercase; }
+        .br-co-bn { font-size: 11px; color: #475569; margin-top: 2px; }
+        .br-title-bar {
+            display: inline-block; margin: 7px auto 6px auto; padding: 4px 16px;
+            border: 1.5px solid #1e3a8a; border-radius: 5px; font-size: 12.5px; font-weight: 800;
+        }
+        .br-meta-row {
+            display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+            border-top: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1;
+            padding: 4px 6px; font-size: 10.5px; color: #1e293b; background: #f8fafc;
+        }
+        .br-kpi-strip {
+            display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 9px 0 10px 0;
+        }
+        .br-kpi {
+            border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px 6px; text-align: center; background: #ffffff;
+        }
+        .br-kpi-l { display: block; font-size: 9.5px; color: #475569; font-weight: 600; }
+        .br-kpi-v { display: block; font-size: 14px; font-weight: 800; color: #0f172a; margin-top: 1px; }
+        .br-subhead {
+            font-size: 11px; font-weight: 800; color: #0f172a; margin: 8px 0 4px 0;
+            border-left: 3.5px solid #1e3a8a; padding-left: 7px;
+        }
+        .br-sec-summary { margin-bottom: 10px; break-inside: avoid; page-break-inside: avoid; }
+        .br-table { width: 100%; border-collapse: collapse; font-size: 10.2px; text-align: center; }
+        .br-table thead { display: table-header-group; }
+        .br-table tr { page-break-inside: avoid; break-inside: avoid; }
+        .br-table th {
+            background: #f1f5f9; color: #0f172a; font-weight: 700;
+            border: 1px solid #94a3b8; padding: 5px 4px;
+        }
+        .br-table td {
+            border: 1px solid #cbd5e1; padding: 4px 5px; vertical-align: middle;
+        }
+        .br-summary-table td, .br-summary-table th { padding: 3.5px 5px; font-size: 10px; }
+        .br-total-row td { background: #f1f5f9; font-weight: 800; border-top: 1.5px solid #475569; }
+        .br-group-row td { background: #e2e8f0; color: #0f172a; font-size: 10.5px; border: 1px solid #94a3b8; }
+        .br-badge {
+            display: inline-block; padding: 1.5px 6px; border-radius: 9px; font-size: 9.5px; font-weight: 700; white-space: nowrap;
+        }
+        .br-b-green { background: #dcfce7; color: #15803d; }
+        .br-b-amber { background: #fef3c7; color: #b45309; }
+        .br-b-red { background: #fee2e2; color: #b91c1c; }
+        .br-b-purple { background: #f3e8ff; color: #6d28d9; }
+        .br-b-sky { background: #e0f2fe; color: #0369a1; }
+        .br-sign-grid {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px;
+            margin-top: 34px; break-inside: avoid; page-break-inside: avoid;
+        }
+        .br-sign-box { text-align: center; }
+        .br-sign-line { border-top: 1px solid #334155; margin-bottom: 4px; height: 22px; }
+        .br-sign-title { font-size: 10.5px; font-weight: 700; color: #0f172a; }
+        .br-sign-sub { font-size: 9.5px; color: #64748b; }
+    `;
+}
+
+function renderBossAttReportPreview() {
+    const paper = document.getElementById('bossAttPreviewPaper');
+    const countInfo = document.getElementById('bossRepCountInfo');
+    if (!paper) return;
+
+    const built = _buildBossAttReportInnerHtml();
+    paper.innerHTML = `<style>${_getBossAttReportCss(false)}</style>${built.html}`;
+    if (countInfo) {
+        countInfo.innerText = `📋 প্রিন্টের জন্য প্রস্তুত তালিকা: ${built.count} জন কর্মী`;
+    }
+}
+
+function executeBossAttReportPrint() {
+    const built = _buildBossAttReportInnerHtml();
+    let iframe = document.getElementById('bossAttPrintFrame');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'bossAttPrintFrame';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+    }
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(`<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <title>${_bossEsc(built.title)}</title>
+    <style>${_getBossAttReportCss(true)}</style>
+</head>
+<body>${built.html}</body>
+</html>`);
+    doc.close();
+
+    setTimeout(() => {
+        try {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+        } catch (e) {
+            console.error('Iframe print error:', e);
+            alert('প্রিন্ট ডায়ালগ খোলা যায়নি, অনুগ্রহ করে আবার চেষ্টা করুন।');
+        }
+    }, 180);
+}
