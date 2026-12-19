@@ -2757,8 +2757,38 @@ function renderLiveMtdTables() {
     const meta = data.meta || {};
     const allRecs = data.records || [];
 
-    const secFilter = (document.getElementById('liveMtdSectionFilter')?.value || '').trim().toLowerCase();
+    const secFilterRaw = (document.getElementById('liveMtdSectionFilter')?.value || '').trim();
+    const secFilter = secFilterRaw.toLowerCase();
+    const groupMode = (document.getElementById('liveMtdGroupMode')?.value || 'section');
     const searchQ = (document.getElementById('liveMtdSearchInput')?.value || '').trim().toLowerCase();
+
+    // Update section switcher pills (1-click section-wise salary sheet!)
+    const pillsWrap = document.getElementById('liveMtdSectionPills');
+    if (pillsWrap) {
+        const secOrder = ['Head Office', 'Factory staff', 'Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Office / Home Staff'];
+        const sortedSecs = [...(data.section_summary || [])].sort((a, b) => {
+            const ia = secOrder.indexOf(a.section);
+            const ib = secOrder.indexOf(b.section);
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+        const allActive = !secFilter;
+        let pillsHtml = `<button type="button" onclick="selectLiveMtdSection('')" style="padding:5px 11px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; border:1.5px solid #0f766e; background:${allActive ? '#0f766e' : '#ffffff'}; color:${allActive ? '#ffffff' : '#0f766e'};">📋 সকল সেকশন (${toBnNum(allRecs.length)})</button>`;
+        sortedSecs.forEach(s => {
+            const isAct = (s.section.toLowerCase() === secFilter);
+            pillsHtml += `<button type="button" onclick="selectLiveMtdSection('${s.section.replace(/'/g, "\\'")}')" style="padding:5px 11px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; border:1px solid ${isAct ? '#0f766e' : '#99f6e4'}; background:${isAct ? '#0f766e' : '#ffffff'}; color:${isAct ? '#ffffff' : '#115e59'};">${s.section} (${toBnNum(s.total_workers)}) • ৳${Math.round(s.total_payable).toLocaleString()}</button>`;
+        });
+        pillsWrap.innerHTML = pillsHtml;
+    }
+
+    // Update Excel & Print button labels to reflect active section
+    const btnEx = document.getElementById('btnLiveMtdExcel');
+    const btnPr = document.getElementById('btnLiveMtdPrint');
+    if (btnEx) btnEx.innerText = secFilterRaw ? `📥 এক্সেল (${secFilterRaw})` : '📥 সেকশন-ভিত্তিক এক্সেল (.xlsx)';
+    if (btnPr) btnPr.innerText = secFilterRaw ? `🖨️ প্রিন্ট (${secFilterRaw})` : '🖨️ প্রিন্ট (সকল সেকশন)';
+
+    // Hide multi-section summary wrap when viewing a standalone single section sheet (cleaner print!)
+    const secSumWrap = document.getElementById('liveMtdSectionSummaryWrap');
+    if (secSumWrap) secSumWrap.style.display = secFilterRaw ? 'none' : 'block';
 
     const filtered = allRecs.filter(r => {
         if (secFilter && (r.section || '').toLowerCase() !== secFilter) return false;
@@ -2799,7 +2829,8 @@ function renderLiveMtdTables() {
     setT('mtdStatGrandTotal', fmtTk(sTotal));
 
     const fLbl = meta.formula === 'payable_days_gross' ? 'Payable Days Pro-Rata' : 'BLA 2006 Pro-Rata';
-    setT('liveMtdPrintSubtitle', `${(meta.month_str || '').toUpperCase()} — DAY 1 TO ${meta.as_of_day} OF ${meta.days_in_month} (AS OF ${meta.as_of_date}) [${fLbl}]`);
+    const secHeaderPrefix = secFilterRaw ? `SECTION: ${secFilterRaw.toUpperCase()} — ` : '';
+    setT('liveMtdPrintSubtitle', `${secHeaderPrefix}${(meta.month_str || '').toUpperCase()} — DAY 1 TO ${meta.as_of_day} OF ${meta.days_in_month} (AS OF ${meta.as_of_date}) [${fLbl}]`);
 
     // 1. Render Section Summary Table
     const secBody = document.getElementById('liveMtdSectionBody');
@@ -2817,9 +2848,10 @@ function renderLiveMtdTables() {
             tOh += s.ot_hours || 0;
             tOa += s.ot_amount || 0;
             tTp += s.total_payable || 0;
+            const escSec = s.section.replace(/'/g, "\\'");
             htmlS += `
-                <tr style="cursor:pointer;" onclick="document.getElementById('liveMtdSectionFilter').value='${s.section}'; renderLiveMtdTables();" title="এই সেকশন ফিল্টার করতে ক্লিক করুন">
-                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:left; font-weight:700; color:#0f172a;">${s.section}</td>
+                <tr style="cursor:pointer;" onclick="selectLiveMtdSection('${escSec}')" title="এই সেকশনের আলাদা স্যালারি শিট খুলতে ক্লিক করুন">
+                    <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:left; font-weight:700; color:#0f766e; text-decoration:underline;">${s.section} →</td>
                     <td style="border:1px solid #cbd5e1; padding:6px 6px;">${s.active_workers} / ${s.total_workers} জন</td>
                     <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right;">৳ ${Math.round(s.monthly_gross).toLocaleString()}</td>
                     <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right;">৳ ${Math.round(s.accrued_gross).toLocaleString()}</td>
@@ -2847,7 +2879,7 @@ function renderLiveMtdTables() {
         secBody.innerHTML = htmlS;
     }
 
-    // 2. Render Worker-wise Live MTD Table
+    // 2. Render Worker-wise Live MTD Table (Grouped Section-by-Section OR Flat)
     const tbody = document.getElementById('liveMtdTableBody');
     const tfoot = document.getElementById('liveMtdTableFoot');
     if (!tbody) return;
@@ -2859,12 +2891,12 @@ function renderLiveMtdTables() {
     }
 
     const activeMonthLbl = meta.month_str || _getCurrentBdMonthLabel();
-    tbody.innerHTML = filtered.map((r, idx) => {
-        const rowBg = r.is_inactive ? 'background:#fff7ed; color:#64748b;' : (idx % 2 === 1 ? 'background:#f8fafc;' : '');
+    const renderWorkerRow = (r, slNum) => {
+        const rowBg = r.is_inactive ? 'background:#fff7ed; color:#64748b;' : (slNum % 2 === 0 ? 'background:#f8fafc;' : '');
         const noteBadge = r.status_note ? `<div style="font-size:9.5px; color:#c2410c; font-weight:600;">${r.status_note}</div>` : '';
         return `
             <tr style="${rowBg}">
-                <td style="border:1px solid #cbd5e1; padding:5px 4px;">${idx + 1}</td>
+                <td style="border:1px solid #cbd5e1; padding:5px 4px;">${slNum}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 5px; font-weight:700;">${r.emp_id}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:left; font-weight:600;">${r.name}${noteBadge}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:left;">${r.designation}</td>
@@ -2886,7 +2918,70 @@ function renderLiveMtdTables() {
                 </td>
             </tr>
         `;
-    }).join('');
+    };
+
+    if (groupMode === 'section' && !secFilterRaw) {
+        const secOrder = ['Head Office', 'Factory staff', 'Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Office / Home Staff'];
+        const grouped = {};
+        filtered.forEach(r => {
+            const k = (r.section || 'Production').trim();
+            if (!grouped[k]) grouped[k] = [];
+            grouped[k].push(r);
+        });
+        const orderedKeys = Object.keys(grouped).sort((a, b) => {
+            const ia = secOrder.indexOf(a);
+            const ib = secOrder.indexOf(b);
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+
+        let html = '';
+        orderedKeys.forEach(secName => {
+            const rows = grouped[secName];
+            const escSec = secName.replace(/'/g, "\\'");
+            let gMg = 0, gAg = 0, gDed = 0, gNet = 0, gOh = 0, gOa = 0, gTp = 0;
+            rows.forEach(r => {
+                gMg += Number(r.gross || 0);
+                gAg += Number(r.accrued_gross || 0);
+                gDed += Number(r.absent_deduction || 0);
+                gNet += Number(r.earned_net || 0);
+                gOh += Number(r.ot_hours || 0);
+                gOa += Number(r.ot_amount || 0);
+                gTp += Number(r.total_payable || 0);
+            });
+            html += `
+                <tr style="background:#dbeafe;">
+                    <td colspan="18" style="border:1px solid #94a3b8; padding:6px 10px; text-align:left; font-weight:800; color:#1e3a8a; font-size:12px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                            <span>🏭 SECTION: ${secName.toUpperCase()} (${toBnNum(rows.length)} জন কর্মী)</span>
+                            <span class="no-print" style="display:inline-flex; gap:5px;">
+                                <button type="button" onclick="selectLiveMtdSection('${escSec}')" style="background:#ffffff; color:#1e40af; border:1px solid #93c5fd; border-radius:5px; padding:2px 8px; font-size:11px; font-weight:700; cursor:pointer;">📄 আলাদা শিট</button>
+                                <button type="button" onclick="printLiveMtdSection('${escSec}')" style="background:#1e40af; color:#ffffff; border:none; border-radius:5px; padding:2px 8px; font-size:11px; font-weight:700; cursor:pointer;">🖨️ প্রিন্ট</button>
+                                <button type="button" onclick="exportLiveMtdToExcel('${escSec}')" style="background:#15803d; color:#ffffff; border:none; border-radius:5px; padding:2px 8px; font-size:11px; font-weight:700; cursor:pointer;">📥 এক্সেল</button>
+                            </span>
+                        </div>
+                    </td>
+                </tr>
+            `;
+            rows.forEach((r, i) => { html += renderWorkerRow(r, i + 1); });
+            html += `
+                <tr style="background:#f1f5f9; font-weight:800;">
+                    <td colspan="5" style="border:1px solid #94a3b8; padding:6px 8px; text-align:right; color:#0f172a;">সাব-টোটাল (${secName} — ${rows.length} জন):</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 5px; text-align:right;">${Math.round(gMg).toLocaleString()}</td>
+                    <td colspan="5" style="border:1px solid #94a3b8; padding:6px 4px;">—</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 5px; text-align:right;">${Math.round(gAg).toLocaleString()}</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 5px; text-align:right; color:#991b1b;">${Math.round(gDed).toLocaleString()}</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 6px; text-align:right; background:#d1fae5; color:#065f46;">${Math.round(gNet).toLocaleString()}</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 5px;">${Number(gOh.toFixed(1))}h</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 6px; text-align:right; background:#fef3c7; color:#92400e;">${Math.round(gOa).toLocaleString()}</td>
+                    <td style="border:1px solid #94a3b8; padding:6px 6px; text-align:right; background:#ccfbf1; color:#115e59;">৳ ${Math.round(gTp).toLocaleString()}</td>
+                    <td class="no-print" style="border:1px solid #94a3b8;"></td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = html;
+    } else {
+        tbody.innerHTML = filtered.map((r, idx) => renderWorkerRow(r, idx + 1)).join('');
+    }
 
     if (tfoot) {
         tfoot.style.display = 'table-footer-group';
@@ -2901,10 +2996,23 @@ function renderLiveMtdTables() {
     }
 }
 
-function exportLiveMtdToExcel() {
+function selectLiveMtdSection(secName) {
+    const sel = document.getElementById('liveMtdSectionFilter');
+    if (sel) sel.value = secName || '';
+    renderLiveMtdTables();
+}
+
+function printLiveMtdSection(secName) {
+    selectLiveMtdSection(secName);
+    setTimeout(() => {
+        if (typeof printSalarySheetOnly === 'function') printSalarySheetOnly();
+    }, 120);
+}
+
+function exportLiveMtdToExcel(overrideSection) {
     const dateVal = document.getElementById('liveMtdDateInput')?.value || '';
     const formulaVal = document.getElementById('liveMtdFormulaSelect')?.value || 'bla_prorata';
-    const secVal = document.getElementById('liveMtdSectionFilter')?.value || '';
+    const secVal = (typeof overrideSection === 'string') ? overrideSection : (document.getElementById('liveMtdSectionFilter')?.value || '');
     const params = new URLSearchParams();
     if (dateVal) params.set('date', dateVal);
     if (formulaVal) params.set('formula', formulaVal);

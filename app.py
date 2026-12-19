@@ -3177,14 +3177,21 @@ def api_friday_duty_mode():
     })
 
 
-def is_single_day_shift_section(section=''):
-    """Cartoon (Carton) and Head Office always work Day Shift only; other sections rotate weekly Day/Night."""
+GENERAL_DAY_ONLY_CARDS = {'506'}
+
+
+def is_single_day_shift_section(section='', card=''):
+    """Cartoon (Carton), Head Office, and designated General Staff (e.g. 506) always work Day Shift only."""
+    if str(card or '').strip() in GENERAL_DAY_ONLY_CARDS:
+        return True
     s = str(section or '').lower().strip()
     return ('cartoon' in s or 'carton' in s or 'head office' in s or 'office' in s)
 
 
-def is_rotating_shift_section(section='', designation=''):
-    """Poly, Jacquard, Crochet sections plus Supervisors & Security Guards alternate weekly between Day and Night Shift."""
+def is_rotating_shift_section(section='', designation='', card=''):
+    """Poly, Jacquard, Crochet sections plus rotating Supervisors & Security Guards alternate weekly Day/Night."""
+    if str(card or '').strip() in GENERAL_DAY_ONLY_CARDS:
+        return False
     s = str(section or '').lower().strip()
     d = str(designation or '').lower().strip()
     if 'poly' in s or 'jacquard' in s or 'crochet' in s:
@@ -3198,16 +3205,14 @@ def get_factory_week_saturday(d):
     """Factory work week runs Saturday (offset 0) through Thursday (offset 5), Friday (offset 6) off."""
     return d - timedelta(days=(d.weekday() - 5) % 7)
 
-def detect_weekly_shift(punches, target_date, section='', designation='', _cache=None, _depth=0):
+def detect_weekly_shift(punches, target_date, section='', designation='', card='', _cache=None, _depth=0):
     """
     Detect whether a worker is on 'Day' or 'Night' shift for the Saturday-Thursday week
     containing target_date.
-    - Cartoon & Head Office -> ALWAYS 'Day'.
-    - Poly, Crochet, Jacquard -> Weekly rotating Day / Night. If the worker has NO punches
-      yet in the current week (e.g. Saturday morning before 8 PM Night Shift starts), automatically
-      inspects LAST week's shift and flips it (Last Week Day -> This Week Night; Last Week Night -> This Week Day).
+    - Cartoon, Head Office & General Staff (e.g. 506) -> ALWAYS 'Day'.
+    - Poly, Crochet, Jacquard, rotating Supervisors & Security Guards -> Weekly rotating Day / Night.
     """
-    if is_single_day_shift_section(section):
+    if is_single_day_shift_section(section, card=card):
         return 'Day'
 
     week_sat = get_factory_week_saturday(target_date)
@@ -3309,12 +3314,12 @@ def detect_weekly_shift(punches, target_date, section='', designation='', _cache
 
     # Auto-flip weekly shift for Poly, Jacquard, Crochet, Supervisors & Security Guards when no punches exist yet in this week:
     # Last week Day -> This week Night; Last week Night -> This week Day!
-    if night_score == 0 and day_score == 0 and _depth == 0 and is_rotating_shift_section(section, designation):
+    if night_score == 0 and day_score == 0 and _depth == 0 and is_rotating_shift_section(section, designation, card=card):
         prev_sat = week_sat - timedelta(days=7)
         prev_fri_end = week_sat - timedelta(days=1)
         prev_week_has_punches = any((prev_sat - timedelta(days=1)) <= p.date() <= prev_fri_end for p in punches)
         if prev_week_has_punches:
-            prev_shift = detect_weekly_shift(punches, prev_sat, section=section, designation=designation, _cache=_cache, _depth=1)
+            prev_shift = detect_weekly_shift(punches, prev_sat, section=section, designation=designation, card=card, _cache=_cache, _depth=1)
             result = 'Night' if prev_shift == 'Day' else 'Day'
             if _cache is not None:
                 _cache[week_sat] = result
@@ -3496,7 +3501,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
     t_pts = [p for p in all_punches if p.date() == cur_date]
     next_pts = [p for p in all_punches if p.date() == next_date]
 
-    weekly_shift = detect_weekly_shift(all_punches, cur_date, section=section, designation=designation, _cache=week_cache)
+    weekly_shift = detect_weekly_shift(all_punches, cur_date, section=section, designation=designation, card=card, _cache=week_cache)
 
     # Friday (Weekly Off / Friday General Duty / Friday OT Duty):
     # If Thursday had a Night-shift IN (>= 18:30), ignore Friday early-morning OUT punch (<= 10:30 AM)
@@ -4946,7 +4951,8 @@ def api_payroll_live_mtd_export_excel():
     date_arg = (request.args.get('date') or '').strip()
     month_arg = (request.args.get('month') or '').strip()
     formula_arg = (request.args.get('formula') or 'bla_prorata').strip()
-    sec_filter = (request.args.get('section') or '').strip().lower()
+    sec_filter_raw = (request.args.get('section') or '').strip()
+    sec_filter = sec_filter_raw.lower()
 
     today_d = bd_now().date()
     up_to_day = None
@@ -4963,104 +4969,244 @@ def api_payroll_live_mtd_export_excel():
 
     data = _calc_live_mtd_payroll(year, month, up_to_day=up_to_day, formula=formula_arg)
     meta = data['meta']
-    recs = data['records']
-    if sec_filter:
-        recs = [r for r in recs if (r.get('section') or '').lower() == sec_filter]
+    all_recs = data['records']
+
+    sec_order = ['Head Office', 'Factory staff', 'Cartoon', 'Poly', 'Crochet', 'Jacquard', 'Production', 'Office / Home Staff']
+    grouped_map = {}
+    for r in all_recs:
+        sk = (r.get('section') or 'Production').strip()
+        if sec_filter and sk.lower() != sec_filter:
+            continue
+        grouped_map.setdefault(sk, []).append(r)
+
+    ordered_secs = sorted(
+        grouped_map.keys(),
+        key=lambda s: (sec_order.index(s) if s in sec_order else 99, s)
+    )
 
     wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = f"MTD {meta['as_of_date']}"
-
     thin = Side(border_style="thin", color="94A3B8")
     bdr = Border(left=thin, right=thin, top=thin, bottom=thin)
     hdr_fill = PatternFill("solid", fgColor="0F766E")
-    sub_fill = PatternFill("solid", fgColor="CCFBF1")
-    tot_fill = PatternFill("solid", fgColor="E2E8F0")
-
-    ws.merge_cells('A1:R1')
-    ws['A1'] = "FAIR POLY LTD. — LIVE MONTH-TO-DATE (MTD) EARNED SALARY SHEET"
-    ws['A1'].font = Font(name="Calibri", size=14, bold=True, color="0F172A")
-    ws['A1'].alignment = Alignment(horizontal="center")
+    sec_fill = PatternFill("solid", fgColor="DBEAFE")
+    sub_row_fill = PatternFill("solid", fgColor="F1F5F9")
+    pay_fill = PatternFill("solid", fgColor="CCFBF1")
+    tot_fill = PatternFill("solid", fgColor="CBD5E1")
 
     formula_lbl = "Payable Days Pro-Rata Gross" if meta['formula'] == 'payable_days_gross' else "BLA 2006 Pro-Rata (Basic Absent Deduction)"
-    ws.merge_cells('A2:R2')
-    ws['A2'] = f"Period: {meta['month_str']} (Day 1 to {meta['as_of_day']} of {meta['days_in_month']} | As of {meta['as_of_date']}) — Formula: {formula_lbl}"
-    ws['A2'].font = Font(name="Calibri", size=10, italic=True, color="334155")
-    ws['A2'].alignment = Alignment(horizontal="center")
-
     headers = [
         'SL', 'Card No', 'Name of Employee', 'Designation', 'Section',
         'Monthly Gross', 'Basic', 'P', 'A', 'L', 'H', 'Pay Days',
         'MTD Gross', 'Abs. Ded', 'MTD Net Salary', 'OT Hrs', 'OT Amount', 'MTD Total Payable'
     ]
+    widths = [5, 10, 26, 20, 14, 13, 11, 5, 5, 5, 5, 9, 12, 11, 14, 8, 12, 16]
 
-    row_idx = 4
-    for c_i, h_txt in enumerate(headers, 1):
-        cell = ws.cell(row=row_idx, column=c_i, value=h_txt)
-        cell.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-        cell.fill = hdr_fill
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = bdr
-    ws.row_dimensions[row_idx].height = 24
+    def _safe_sheet_name(raw_name):
+        clean = re.sub(r'[\[\]\*\?/\\:]', '-', str(raw_name or 'Sheet')).strip()
+        return clean[:31] or 'Sheet'
 
-    s_mg = s_ag = s_ded = s_net = s_oth = s_ota = s_tot = 0.0
-    for idx, r in enumerate(recs, 1):
-        row_idx += 1
-        vals = [
-            idx, r['emp_id'], r['name'], r['designation'], r['section'],
-            round(r['gross']), round(r['basic']), r['present_days'], r['absent_days'],
-            r['leave_days'], r['holiday_days'], r['payable_days'],
-            round(r['accrued_gross']), round(r['absent_deduction']), round(r['earned_net']),
-            r['ot_hours'], round(r['ot_amount']), round(r['total_payable'])
-        ]
-        s_mg += r['gross']
-        s_ag += r['accrued_gross']
-        s_ded += r['absent_deduction']
-        s_net += r['earned_net']
-        s_oth += r['ot_hours']
-        s_ota += r['ot_amount']
-        s_tot += r['total_payable']
-        for c_i, v in enumerate(vals, 1):
-            cell = ws.cell(row=row_idx, column=c_i, value=v)
-            cell.font = Font(name="Calibri", size=10, bold=(c_i in (15, 18)))
+    def _write_worker_sheet(ws, title_line, sections_to_write, show_section_headers=True):
+        ws.merge_cells('A1:R1')
+        ws['A1'] = title_line
+        ws['A1'].font = Font(name="Calibri", size=13, bold=True, color="0F172A")
+        ws['A1'].alignment = Alignment(horizontal="center")
+
+        ws.merge_cells('A2:R2')
+        ws['A2'] = f"Period: {meta['month_str']} (Day 1 to {meta['as_of_day']} of {meta['days_in_month']} | As of {meta['as_of_date']}) — Formula: {formula_lbl}"
+        ws['A2'].font = Font(name="Calibri", size=10, italic=True, color="334155")
+        ws['A2'].alignment = Alignment(horizontal="center")
+
+        row_idx = 4
+        for c_i, h_txt in enumerate(headers, 1):
+            cell = ws.cell(row=row_idx, column=c_i, value=h_txt)
+            cell.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+            cell.fill = hdr_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             cell.border = bdr
-            if c_i in (3, 4, 5):
+        ws.row_dimensions[row_idx].height = 24
+
+        g_mg = g_ag = g_ded = g_net = g_oth = g_ota = g_tot = 0.0
+        g_cnt = 0
+
+        for sec_name in sections_to_write:
+            sec_recs = grouped_map.get(sec_name, [])
+            if not sec_recs:
+                continue
+            if show_section_headers:
+                row_idx += 1
+                ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=18)
+                sc = ws.cell(row=row_idx, column=1, value=f"SECTION: {sec_name.upper()} ({len(sec_recs)} Workers)")
+                sc.font = Font(name="Calibri", size=10.5, bold=True, color="1E3A8A")
+                sc.fill = sec_fill
+                sc.alignment = Alignment(horizontal="left", vertical="center")
+                for ci_b in range(1, 19):
+                    ws.cell(row=row_idx, column=ci_b).border = bdr
+                    ws.cell(row=row_idx, column=ci_b).fill = sec_fill
+                ws.row_dimensions[row_idx].height = 20
+
+            s_mg = s_ag = s_ded = s_net = s_oth = s_ota = s_tot = 0.0
+            for idx, r in enumerate(sec_recs, 1):
+                row_idx += 1
+                vals = [
+                    idx, r['emp_id'], r['name'], r['designation'], r['section'],
+                    round(r['gross']), round(r['basic']), r['present_days'], r['absent_days'],
+                    r['leave_days'], r['holiday_days'], r['payable_days'],
+                    round(r['accrued_gross']), round(r['absent_deduction']), round(r['earned_net']),
+                    r['ot_hours'], round(r['ot_amount']), round(r['total_payable'])
+                ]
+                s_mg += r['gross']; s_ag += r['accrued_gross']; s_ded += r['absent_deduction']
+                s_net += r['earned_net']; s_oth += r['ot_hours']; s_ota += r['ot_amount']; s_tot += r['total_payable']
+                for c_i, v in enumerate(vals, 1):
+                    cell = ws.cell(row=row_idx, column=c_i, value=v)
+                    cell.font = Font(name="Calibri", size=10, bold=(c_i in (15, 18)))
+                    cell.border = bdr
+                    if c_i in (3, 4, 5):
+                        cell.alignment = Alignment(horizontal="left", vertical="center")
+                    elif c_i in (6, 7, 13, 14, 15, 17, 18):
+                        cell.alignment = Alignment(horizontal="right", vertical="center")
+                        cell.number_format = '#,##0'
+                    else:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                    if c_i == 18:
+                        cell.fill = pay_fill
+
+            g_mg += s_mg; g_ag += s_ag; g_ded += s_ded; g_net += s_net
+            g_oth += s_oth; g_ota += s_ota; g_tot += s_tot; g_cnt += len(sec_recs)
+
+            if show_section_headers:
+                row_idx += 1
+                sub_vals = [
+                    '', '', f"SUB-TOTAL — {sec_name} ({len(sec_recs)} Workers)", '', '',
+                    round(s_mg), '', '', '', '', '', '',
+                    round(s_ag), round(s_ded), round(s_net), round(s_oth, 1), round(s_ota), round(s_tot)
+                ]
+                for c_i, v in enumerate(sub_vals, 1):
+                    cell = ws.cell(row=row_idx, column=c_i, value=v)
+                    cell.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+                    cell.fill = sub_row_fill
+                    cell.border = bdr
+                    if c_i in (6, 13, 14, 15, 17, 18):
+                        cell.alignment = Alignment(horizontal="right", vertical="center")
+                        cell.number_format = '#,##0'
+                    elif c_i == 3:
+                        cell.alignment = Alignment(horizontal="left", vertical="center")
+                    else:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        row_idx += 1
+        tot_vals = [
+            '', '', f"GRAND TOTAL ({g_cnt} Workers)", '', '',
+            round(g_mg), '', '', '', '', '', '',
+            round(g_ag), round(g_ded), round(g_net), round(g_oth, 1), round(g_ota), round(g_tot)
+        ]
+        for c_i, v in enumerate(tot_vals, 1):
+            cell = ws.cell(row=row_idx, column=c_i, value=v)
+            cell.font = Font(name="Calibri", size=10.5, bold=True)
+            cell.fill = tot_fill
+            cell.border = bdr
+            if c_i in (6, 13, 14, 15, 17, 18):
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+                cell.number_format = '#,##0'
+            elif c_i == 3:
                 cell.alignment = Alignment(horizontal="left", vertical="center")
-            elif c_i in (6, 7, 13, 14, 15, 17, 18):
+            else:
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+        ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    if sec_filter and ordered_secs:
+        sec_only = ordered_secs[0]
+        ws = wb.active
+        ws.title = _safe_sheet_name(sec_only)
+        _write_worker_sheet(
+            ws,
+            f"FAIR POLY LTD. — LIVE MTD SALARY SHEET (SECTION: {sec_only.upper()})",
+            [sec_only],
+            show_section_headers=False
+        )
+        safe_sec_slug = re.sub(r'[^A-Za-z0-9_-]+', '_', sec_only).strip('_')
+        fname = f"FairPoly_Live_MTD_Salary_{safe_sec_slug}_{meta['as_of_date']}.xlsx"
+    else:
+        # Sheet 1: Section-wise Summary
+        ws_sum = wb.active
+        ws_sum.title = "Section Summary"
+        ws_sum.merge_cells('A1:I1')
+        ws_sum['A1'] = "FAIR POLY LTD. — SECTION-WISE LIVE MTD SALARY SUMMARY"
+        ws_sum['A1'].font = Font(name="Calibri", size=13, bold=True, color="0F172A")
+        ws_sum['A1'].alignment = Alignment(horizontal="center")
+        ws_sum.merge_cells('A2:I2')
+        ws_sum['A2'] = f"Period: {meta['month_str']} (Day 1 to {meta['as_of_day']} of {meta['days_in_month']} | As of {meta['as_of_date']}) — {formula_lbl}"
+        ws_sum['A2'].font = Font(name="Calibri", size=10, italic=True, color="334155")
+        ws_sum['A2'].alignment = Alignment(horizontal="center")
+
+        sum_hdrs = ['SL', 'Section', 'Active/Total', 'Monthly Gross', 'MTD Gross', 'Abs. Ded', 'MTD Net Salary', 'OT Hours', 'MTD Total Payable']
+        for c_i, h_txt in enumerate(sum_hdrs, 1):
+            c_h = ws_sum.cell(row=4, column=c_i, value=h_txt)
+            c_h.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+            c_h.fill = hdr_fill
+            c_h.alignment = Alignment(horizontal="center", vertical="center")
+            c_h.border = bdr
+        r_s = 4
+        t_act = t_tot = 0
+        t_mg = t_ag = t_dd = t_nt = t_oh = t_tp = 0.0
+        for idx_s, s_item in enumerate(data.get('section_summary', []), 1):
+            r_s += 1
+            t_act += s_item['active_workers']; t_tot += s_item['total_workers']
+            t_mg += s_item['monthly_gross']; t_ag += s_item['accrued_gross']; t_dd += s_item['absent_deduction']
+            t_nt += s_item['earned_net']; t_oh += s_item['ot_hours']; t_tp += s_item['total_payable']
+            s_vals = [
+                idx_s, s_item['section'], f"{s_item['active_workers']}/{s_item['total_workers']}",
+                round(s_item['monthly_gross']), round(s_item['accrued_gross']), round(s_item['absent_deduction']),
+                round(s_item['earned_net']), round(s_item['ot_hours'], 1), round(s_item['total_payable'])
+            ]
+            for c_i, v in enumerate(s_vals, 1):
+                cell = ws_sum.cell(row=r_s, column=c_i, value=v)
+                cell.font = Font(name="Calibri", size=10, bold=(c_i in (2, 7, 9)))
+                cell.border = bdr
+                if c_i == 2:
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                elif c_i in (4, 5, 6, 7, 9):
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                    cell.number_format = '#,##0'
+                else:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                if c_i == 9:
+                    cell.fill = pay_fill
+        r_s += 1
+        gt_vals = ['', 'GRAND TOTAL', f"{t_act}/{t_tot}", round(t_mg), round(t_ag), round(t_dd), round(t_nt), round(t_oh, 1), round(t_tp)]
+        for c_i, v in enumerate(gt_vals, 1):
+            cell = ws_sum.cell(row=r_s, column=c_i, value=v)
+            cell.font = Font(name="Calibri", size=10.5, bold=True)
+            cell.fill = tot_fill
+            cell.border = bdr
+            if c_i in (4, 5, 6, 7, 9):
                 cell.alignment = Alignment(horizontal="right", vertical="center")
                 cell.number_format = '#,##0'
             else:
                 cell.alignment = Alignment(horizontal="center", vertical="center")
-            if c_i == 18:
-                cell.fill = sub_fill
+        for i, w in enumerate([5, 22, 13, 15, 14, 13, 16, 11, 18], 1):
+            ws_sum.column_dimensions[get_column_letter(i)].width = w
 
-    row_idx += 1
-    tot_vals = [
-        '', '', f"TOTAL ({len(recs)} Workers)", '', '',
-        round(s_mg), '', '', '', '', '', '',
-        round(s_ag), round(s_ded), round(s_net), round(s_oth, 1), round(s_ota), round(s_tot)
-    ]
-    for c_i, v in enumerate(tot_vals, 1):
-        cell = ws.cell(row=row_idx, column=c_i, value=v)
-        cell.font = Font(name="Calibri", size=10, bold=True)
-        cell.fill = tot_fill
-        cell.border = bdr
-        if c_i in (6, 13, 14, 15, 17, 18):
-            cell.alignment = Alignment(horizontal="right", vertical="center")
-            cell.number_format = '#,##0'
-        elif c_i == 3:
-            cell.alignment = Alignment(horizontal="left", vertical="center")
-        else:
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+        # Sheet 2: All Sections Grouped
+        ws_all = wb.create_sheet(title="All Sections Grouped")
+        _write_worker_sheet(ws_all, "FAIR POLY LTD. — LIVE MTD SALARY SHEET (SECTION-WISE GROUPED)", ordered_secs, show_section_headers=True)
 
-    widths = [5, 10, 26, 20, 14, 13, 11, 5, 5, 5, 5, 9, 12, 11, 14, 8, 12, 16]
-    for i, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(i)].width = w
+        # Sheets 3..N: Separate sheet per Section!
+        for sec_name in ordered_secs:
+            ws_sec = wb.create_sheet(title=_safe_sheet_name(sec_name))
+            _write_worker_sheet(ws_sec, f"FAIR POLY LTD. — LIVE MTD SALARY SHEET (SECTION: {sec_name.upper()})", [sec_name], show_section_headers=False)
+
+        fname = f"FairPoly_Live_MTD_SectionWise_{meta['as_of_date']}.xlsx"
 
     bio = io.BytesIO()
     wb.save(bio)
     bio.seek(0)
-    fname = f"FairPoly_Live_MTD_Salary_{meta['as_of_date']}.xlsx"
     return send_file(
         bio,
         as_attachment=True,
