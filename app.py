@@ -3183,17 +3183,22 @@ def is_single_day_shift_section(section=''):
     return ('cartoon' in s or 'carton' in s or 'head office' in s or 'office' in s)
 
 
-def is_rotating_shift_section(section=''):
-    """Poly, Jacquard, and Crochet sections alternate weekly between Day Shift and Night Shift."""
+def is_rotating_shift_section(section='', designation=''):
+    """Poly, Jacquard, Crochet sections plus Supervisors & Security Guards alternate weekly between Day and Night Shift."""
     s = str(section or '').lower().strip()
-    return ('poly' in s or 'jacquard' in s or 'crochet' in s)
+    d = str(designation or '').lower().strip()
+    if 'poly' in s or 'jacquard' in s or 'crochet' in s:
+        return True
+    if 'supervisor' in d or 'security' in d or 'গার্ড' in d or 'সুপারভাইজার' in d:
+        return True
+    return False
 
 
 def get_factory_week_saturday(d):
     """Factory work week runs Saturday (offset 0) through Thursday (offset 5), Friday (offset 6) off."""
     return d - timedelta(days=(d.weekday() - 5) % 7)
 
-def detect_weekly_shift(punches, target_date, section='', _cache=None, _depth=0):
+def detect_weekly_shift(punches, target_date, section='', designation='', _cache=None, _depth=0):
     """
     Detect whether a worker is on 'Day' or 'Night' shift for the Saturday-Thursday week
     containing target_date.
@@ -3302,14 +3307,14 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None, _depth=0)
             elif e_t >= datetime_time(20, 0) and m_t <= datetime_time(8, 5):
                 day_score += 3
 
-    # Auto-flip weekly shift for Poly, Jacquard & Crochet when no punches exist yet in this week:
+    # Auto-flip weekly shift for Poly, Jacquard, Crochet, Supervisors & Security Guards when no punches exist yet in this week:
     # Last week Day -> This week Night; Last week Night -> This week Day!
-    if night_score == 0 and day_score == 0 and _depth == 0 and is_rotating_shift_section(section):
+    if night_score == 0 and day_score == 0 and _depth == 0 and is_rotating_shift_section(section, designation):
         prev_sat = week_sat - timedelta(days=7)
         prev_fri_end = week_sat - timedelta(days=1)
         prev_week_has_punches = any((prev_sat - timedelta(days=1)) <= p.date() <= prev_fri_end for p in punches)
         if prev_week_has_punches:
-            prev_shift = detect_weekly_shift(punches, prev_sat, section=section, _cache=_cache, _depth=1)
+            prev_shift = detect_weekly_shift(punches, prev_sat, section=section, designation=designation, _cache=_cache, _depth=1)
             result = 'Night' if prev_shift == 'Day' else 'Day'
             if _cache is not None:
                 _cache[week_sat] = result
@@ -3491,7 +3496,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
     t_pts = [p for p in all_punches if p.date() == cur_date]
     next_pts = [p for p in all_punches if p.date() == next_date]
 
-    weekly_shift = detect_weekly_shift(all_punches, cur_date, section=section, _cache=week_cache)
+    weekly_shift = detect_weekly_shift(all_punches, cur_date, section=section, designation=designation, _cache=week_cache)
 
     # Friday (Weekly Off / Friday General Duty / Friday OT Duty):
     # If Thursday had a Night-shift IN (>= 18:30), ignore Friday early-morning OUT punch (<= 10:30 AM)
