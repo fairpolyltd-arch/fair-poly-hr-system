@@ -3678,8 +3678,9 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 'day_punches': len(next_morning_pts)
             }
 
-        # Today before 08:30 PM: Night shift hasn't started yet!
-        if is_today and now_dt.time() < datetime_time(20, 30):
+        # Today before 08:15 PM (8:00 PM Night Shift start + 15-min grace):
+        # Show Night Shift waiting symbol (NEVER Absent before 8:15 PM!); after 8:15 PM without punch -> Absent!
+        if is_today and now_dt.time() < datetime_time(20, 15) and (cur_date not in leave_dates):
             return {
                 'shift': 'নাইট শিফট (০৮:০০ PM - ০৫:০০ AM)',
                 'shift_type': 'Night',
@@ -3690,7 +3691,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 'ot_hours': 0,
                 'punch_count': 0,
                 'status': 'NightPending',
-                'status_bn': 'নাইট শিফট (অপেক্ষমাণ)',
+                'status_bn': 'নাইট শিফট (রাত ৮টায়)',
                 'weekly_shift': 'Night',
                 'day_punches': 0
             }
@@ -3793,10 +3794,13 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
 
     # No biometric punch, no manual entry, no approved leave -> strictly Absent for everyone
     # (No automatic punch-free attendance for Head Office or Factory Staff)
+    abs_shift_lbl = 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)' if is_ho else ('নাইট শিফট (০৮:০০ PM - ০৫:০০ AM)' if weekly_shift == 'Night' else '-')
+    abs_shift_type = 'Night' if (not is_ho and weekly_shift == 'Night') else '-'
+    abs_shift_badge = '🌙 নাইট শিফট' if abs_shift_type == 'Night' else '-'
     return {
-        'shift': 'অফিস শিফট (০৯:০০ AM - ০৬:০০ PM)' if is_ho else '-',
-        'shift_type': '-',
-        'shift_badge': '-',
+        'shift': abs_shift_lbl,
+        'shift_type': abs_shift_type,
+        'shift_badge': abs_shift_badge,
         'in_time': '-',
         'out_time': '-',
         'duration': '-',

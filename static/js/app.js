@@ -4419,7 +4419,7 @@ function renderDailyAttendanceTable(records) {
         } else if (r.status === 'Late') {
             statusBadge = `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">⏰ ${r.status_bn || 'বিলম্ব'}</span>`;
         } else if (r.status === 'NightPending') {
-            statusBadge = `<span style="background:#f5f3ff; color:#6d28d9; padding:3px 8px; border-radius:12px; font-weight:600; font-size:11px;">🌙 ${r.status_bn || 'নাইট শিফট (অপেক্ষমাণ)'}</span>`;
+            statusBadge = `<span style="background:#f5f3ff; color:#6d28d9; border:1px solid #ddd6fe; padding:3px 8px; border-radius:12px; font-weight:700; font-size:11px;">🌙 ${r.status_bn || 'নাইট শিফট (রাত ৮টায়)'}</span>`;
         } else if (r.status === 'Holiday') {
             statusBadge = `<span style="background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; padding:3px 8px; border-radius:12px; font-weight:700; font-size:11px; display:inline-block; max-width:165px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle;" title="${r.status_bn || 'হলিডে'}">🎉 ${r.status_bn || 'হলিডে'}</span>`;
         } else if (r.status === 'Weekend') {
@@ -5699,6 +5699,10 @@ function renderIndividualAttendanceModal(data) {
             statusBadge = `<span style="background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">✅ উপস্থিত</span>`;
         } else if (d.status === 'Late') {
             statusBadge = `<span style="background:#fef3c7; color:#b45309; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">⏰ বিলম্ব</span>`;
+        } else if (d.status === 'NightPending') {
+            statusBadge = `<span style="background:#f5f3ff; color:#6d28d9; border:1px solid #ddd6fe; padding:2px 8px; border-radius:10px; font-weight:700; font-size:11px;">🌙 ${d.status_bn || 'নাইট শিফট (রাত ৮টায়)'}</span>`;
+        } else if (d.status === 'Future') {
+            statusBadge = `<span style="background:#f1f5f9; color:#64748b; padding:2px 8px; border-radius:10px; font-weight:600; font-size:11px;">📅 ভবিষ্যৎ</span>`;
         } else if (d.status === 'Holiday') {
             statusBadge = `<span style="background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; padding:2px 8px; border-radius:10px; font-weight:700; font-size:11px;">🎉 ${d.status_bn || 'হলিডে'}</span>`;
         } else if (d.status === 'Weekend') {
