@@ -4351,7 +4351,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261219a"></script>
+    <script src="/static/js/app.js?v=20261219b"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
@@ -4422,25 +4422,38 @@
                             </select>
                         </div>
 
+                        <!-- STATUS SELECTOR: PRESENT vs MANUAL ABSENT -->
+                        <div class="form-group" style="grid-column:span 2; background:#f8fafc; border:1px solid #cbd5e1; border-radius:7px; padding:10px 12px;">
+                            <label style="font-weight:700; font-size:12.5px; color:#0f172a; display:block; margin-bottom:5px;">📌 হাজিরা স্ট্যাটাস (Present / Manual Absent):</label>
+                            <select id="man_status_override" onchange="onManualStatusChange()" style="width:100%; padding:8px; border:1.5px solid #6366f1; border-radius:6px; font-size:13px; font-weight:700; background:white; color:#0f172a;">
+                                <option value="Present">✅ উপস্থিত / ম্যানুয়াল ইন-আউট (Present)</option>
+                                <option value="Absent">❌ অনুপস্থিত (Manual Absent — ভুলবশত প্রেজেন্ট বাতিল করুন)</option>
+                            </select>
+                        </div>
+
+                        <div id="man_absent_banner" style="grid-column:span 2; display:none; background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; padding:9px 12px; border-radius:6px; font-size:12.5px; font-weight:600;">
+                            ⚠️ <strong>ম্যানুয়াল অনুপস্থিত (Absent):</strong> সেভ করলে নির্বাচিত তারিখে আগে কোনো ভুল প্রেজেন্ট বা পাঞ্চ থাকলেও তা বাতিল হয়ে <strong>অনুপস্থিত (Absent)</strong> হিসেবে দৈনিক হাজিরা, মাসিক হাজিরা ও স্যালারি শিটে গণ্য হবে।
+                        </div>
+
                         <div id="man_friday_banner" style="grid-column:span 2; display:none; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 12px; border-radius:6px; font-size:12.5px; font-weight:600;">
                             📅 নির্বাচিত তারিখটি <strong>শুক্রবার (Friday)</strong>! নিচে জেনারেল নাকি ওটি (OT) ডিউটি নির্বাচন করুন — সে অনুযায়ী হাজিরা, ওটি ও স্যালারি হিসাব হবে।
                         </div>
 
-                        <div class="form-group">
+                        <div class="form-group man-present-field">
                             <label style="font-weight:600; font-size:12.5px;">শিফট (Shift):</label>
                             <select id="man_shift" onchange="onManualShiftChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
                                 <option value="Day">☀️ ডে শিফট (08:00 AM - 05:00 PM)</option>
                                 <option value="Night">🌙 নাইট শিফট (08:00 PM - 05:00 AM)</option>
                             </select>
                         </div>
-                        <div class="form-group" style="display:flex; align-items:center; padding-top:20px;">
+                        <div class="form-group man-present-field" style="display:flex; align-items:center; padding-top:20px;">
                             <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; color:#5b21b6; cursor:pointer;">
                                 <input type="checkbox" id="man_is_friday" onchange="onManualFridayCheckboxChange()" style="width:16px; height:16px;">
                                 📅 শুক্রবার ডিউটি (Friday Duty)
                             </label>
                         </div>
 
-                        <div id="man_friday_mode_wrap" class="form-group" style="grid-column:span 2; display:none; background:#fff7ed; border:1px solid #fdba74; border-radius:7px; padding:10px 12px;">
+                        <div id="man_friday_mode_wrap" class="form-group man-present-field" style="grid-column:span 2; display:none; background:#fff7ed; border:1px solid #fdba74; border-radius:7px; padding:10px 12px;">
                             <label style="font-weight:700; font-size:12.5px; color:#9a3412; display:block; margin-bottom:5px;">⚡ শুক্রবারের ডিউটি হিসাবের ধরন (General vs OT):</label>
                             <select id="man_friday_mode" style="width:100%; padding:8px; border:1.5px solid #f97316; border-radius:6px; font-size:13px; font-weight:700; background:white; color:#0f172a;">
                                 <option value="general">🏢 জেনারেল ডিউটি (General — সাধারণ কর্মদিবস, ৫টার পর থেকে ওটি)</option>
@@ -4448,22 +4461,22 @@
                             </select>
                         </div>
 
-                        <div class="form-group">
+                        <div class="form-group man-present-field">
                             <label style="font-weight:600; font-size:12.5px; color:#047857;">🟢 ইন টাইম (In Time - AM/PM):</label>
                             <input type="time" id="man_in_time" value="08:00" style="width:100%; padding:8px; border:1px solid #10b981; border-radius:6px; font-size:14px; font-weight:600;">
                         </div>
-                        <div class="form-group">
+                        <div class="form-group man-present-field">
                             <label style="font-weight:600; font-size:12.5px; color:#1d4ed8;">🔵 আউট টাইম (Out Time - AM/PM):</label>
                             <input type="time" id="man_out_time" value="17:00" style="width:100%; padding:8px; border:1px solid #3b82f6; border-radius:6px; font-size:14px; font-weight:600;">
                         </div>
 
-                        <div class="form-group">
+                        <div class="form-group man-present-field">
                             <label style="font-weight:600; font-size:12.5px;">⚡ ওটি ঘণ্টা (ঐচ্ছিক — খালি রাখলে অটো):</label>
                             <input type="number" id="man_ot_override" step="0.5" min="0" max="16" placeholder="অটো হিসাব" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
                         </div>
                         <div class="form-group">
                             <label style="font-weight:600; font-size:12.5px;">📝 মন্তব্য / কারণ (Note):</label>
-                            <input type="text" id="man_note" placeholder="যেমন: শুক্রবার ডিউটি / পাঞ্চ মিস" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                            <input type="text" id="man_note" placeholder="যেমন: ভুলবশত প্রেজেন্ট / শুক্রবার ডিউটি" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
                         </div>
                     </div>
 
@@ -4471,7 +4484,7 @@
                         <button type="button" id="btnDeleteManualAtt" onclick="deleteManualAttendance()" style="display:none; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:8px 14px; border-radius:6px; font-weight:600; cursor:pointer; font-size:12.5px;">🗑️ ম্যানুয়াল মুছুন</button>
                         <div style="display:flex; gap:8px; margin-left:auto;">
                             <button type="button" class="btn btn-secondary" onclick="closeManualAttModal()">বাতিল</button>
-                            <button type="submit" class="btn btn-success" style="background:#7c3aed; border-color:#7c3aed; color:white; font-weight:bold;">💾 ম্যানুয়াল হাজিরা সেভ করুন</button>
+                            <button type="submit" id="btnSaveManualAtt" class="btn btn-success" style="background:#7c3aed; border-color:#7c3aed; color:white; font-weight:bold;">💾 ম্যানুয়াল হাজিরা সেভ করুন</button>
                         </div>
                     </div>
                 </form>

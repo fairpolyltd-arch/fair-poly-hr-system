@@ -2667,6 +2667,9 @@ def api_manual_attendance():
     explicit_friday_flag = bool(data.get('is_friday_duty', False))
     fri_mode_raw = str(data.get('friday_duty_mode', '') or '').strip().lower()
     friday_duty_mode = fri_mode_raw if fri_mode_raw in ('general', 'ot') else ''
+    status_ov_raw = str(data.get('status_override', '') or '').strip().lower()
+    status_override = 'Absent' if status_ov_raw == 'absent' else 'Present'
+    is_manual_absent = (status_override == 'Absent')
     _ensure_friday_duty_schema(conn)
 
     ot_raw = data.get('ot_hours_override', '')
@@ -2732,25 +2735,29 @@ def api_manual_attendance():
             cur_d += timedelta(days=1)
             continue
 
-        row_is_fri_duty = 1 if (is_fri or (not is_range and explicit_friday_flag)) else 0
-        row_fri_mode = (friday_duty_mode or 'general') if row_is_fri_duty else ''
+        row_is_fri_duty = 0 if is_manual_absent else (1 if (is_fri or (not is_range and explicit_friday_flag)) else 0)
+        row_fri_mode = '' if is_manual_absent else ((friday_duty_mode or 'general') if row_is_fri_duty else '')
+        row_in_time = '' if is_manual_absent else in_time
+        row_out_time = '' if is_manual_absent else out_time
+        row_ot_ov = 0.0 if is_manual_absent else ot_override
         for eid in target_ids:
-            if skip_existing_punches and (eid, d_iso) in existing_punch_pairs:
+            if not is_manual_absent and skip_existing_punches and (eid, d_iso) in existing_punch_pairs:
                 skipped_punch_entries += 1
                 continue
             cur.execute('''
-                INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, ot_hours_override, note, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, status_override, ot_hours_override, note, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(emp_id, att_date) DO UPDATE SET
                     shift_type = excluded.shift_type,
                     in_time = excluded.in_time,
                     out_time = excluded.out_time,
                     is_friday_duty = excluded.is_friday_duty,
                     friday_duty_mode = excluded.friday_duty_mode,
+                    status_override = excluded.status_override,
                     ot_hours_override = excluded.ot_hours_override,
                     note = excluded.note,
                     updated_at = CURRENT_TIMESTAMP
-            ''', (eid, d_iso, shift_type, in_time, out_time, row_is_fri_duty, row_fri_mode, ot_override, note))
+            ''', (eid, d_iso, shift_type, row_in_time, row_out_time, row_is_fri_duty, row_fri_mode, status_override, row_ot_ov, note))
             saved_entries += 1
             saved_dates_set.add(d_iso)
         cur_d += timedelta(days=1)
@@ -2767,9 +2774,12 @@ def api_manual_attendance():
         if skipped_punch_entries:
             skip_parts.append(f'আগের পাঞ্চ {_to_bn_digits(skipped_punch_entries)} টি')
         skip_note = f' ({", ".join(skip_parts)} বাদ দেওয়া হয়েছে)' if skip_parts else ''
-        msg = f'{_iso_to_bn_date(att_date)} থেকে {_iso_to_bn_date(att_end_date)} পর্যন্ত {len(target_ids)} জন কর্মীর মোট {len(saved_dates_set)} দিনের ({saved_entries} টি) ম্যানুয়াল হাজিরা সফলভাবে সেভ হয়েছে!{skip_note}'
+        range_lbl = 'ম্যানুয়াল অনুপস্থিত (Absent)' if is_manual_absent else 'ম্যানুয়াল হাজিরা'
+        msg = f'{_iso_to_bn_date(att_date)} থেকে {_iso_to_bn_date(att_end_date)} পর্যন্ত {len(target_ids)} জন কর্মীর মোট {len(saved_dates_set)} দিনের ({saved_entries} টি) {range_lbl} সফলভাবে সেভ হয়েছে!{skip_note}'
     else:
-        if dt_start.weekday() == 4 or explicit_friday_flag:
+        if is_manual_absent:
+            duty_lbl = 'ম্যানুয়াল অনুপস্থিত (Absent)'
+        elif dt_start.weekday() == 4 or explicit_friday_flag:
             duty_lbl = 'শুক্রবার ওটি ডিউটি (OT)' if friday_duty_mode == 'ot' else 'শুক্রবার জেনারেল ডিউটি (General)'
         else:
             duty_lbl = 'ম্যানুয়াল ইন/আউট'
@@ -3073,6 +3083,8 @@ def _ensure_friday_duty_schema(conn=None):
         cols = [r[1] for r in cur.execute("PRAGMA table_info(manual_attendance)").fetchall()]
         if cols and 'friday_duty_mode' not in cols:
             cur.execute("ALTER TABLE manual_attendance ADD COLUMN friday_duty_mode TEXT DEFAULT ''")
+        if cols and 'status_override' not in cols:
+            cur.execute("ALTER TABLE manual_attendance ADD COLUMN status_override TEXT DEFAULT ''")
     except Exception:
         pass
     if own_conn:
@@ -3342,13 +3354,39 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
     is_friday = (cur_date.weekday() == 4)
     next_date = cur_date + timedelta(days=1)
 
-    # 0. MANUAL ATTENDANCE / FRIDAY DUTY OVERRIDE (highest priority)
+    # 0. MANUAL ATTENDANCE / ABSENT / FRIDAY DUTY OVERRIDE (highest priority)
     if manual_rec:
         m_shift = 'Night' if str(manual_rec.get('shift_type', 'Day')).strip() == 'Night' else 'Day'
+        m_status_ov = str(manual_rec.get('status_override') or '').strip().lower()
+        m_note = str(manual_rec.get('note') or '').strip()
+
+        if m_status_ov == 'absent':
+            return {
+                'shift': 'ম্যানুয়াল অনুপস্থিত',
+                'shift_type': '-',
+                'shift_badge': '❌ ম্যানুয়াল অনুপস্থিত',
+                'in_time': '-',
+                'out_time': '-',
+                'duration': f"ম্যানুয়াল অনুপস্থিত ({m_note})" if m_note else 'ম্যানুয়াল অনুপস্থিত',
+                'ot_hours': 0,
+                'punch_count': 0,
+                'status': 'Absent',
+                'status_bn': 'অনুপস্থিত (ম্যানুয়াল)',
+                'weekly_shift': m_shift,
+                'day_punches': 0,
+                'is_manual': True,
+                'is_friday_duty': False,
+                'friday_duty_mode': '',
+                'status_override': 'Absent',
+                'manual_in_raw': '',
+                'manual_out_raw': '',
+                'manual_ot_override': 0,
+                'manual_note': m_note
+            }
+
         m_in_raw = str(manual_rec.get('in_time') or '').strip()
         m_out_raw = str(manual_rec.get('out_time') or '').strip()
         m_is_fri = bool(manual_rec.get('is_friday_duty')) or is_friday
-        m_note = str(manual_rec.get('note') or '').strip()
         m_ot_ov = manual_rec.get('ot_hours_override')
         m_fri_mode = ''
         if m_is_fri:
@@ -3443,6 +3481,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             'is_manual': True,
             'is_friday_duty': m_is_fri,
             'friday_duty_mode': m_fri_mode,
+            'status_override': 'Present',
             'manual_in_raw': m_in_raw,
             'manual_out_raw': m_out_raw,
             'manual_ot_override': m_ot_ov,
@@ -4007,6 +4046,7 @@ def get_daily_attendance():
             'is_manual': bool(res.get('is_manual', False)),
             'is_friday_duty': bool(res.get('is_friday_duty', False)),
             'friday_duty_mode': res.get('friday_duty_mode', ''),
+            'status_override': res.get('status_override', ''),
             'manual_in_raw': res.get('manual_in_raw', ''),
             'manual_out_raw': res.get('manual_out_raw', ''),
             'manual_ot_override': res.get('manual_ot_override'),

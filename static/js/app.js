@@ -4359,9 +4359,10 @@ function renderDailyAttendanceTable(records) {
                 <td style="border:1px solid #cbd5e1; padding:5px 4px; font-weight:bold;">${r.punch_count}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px;">${statusBadge}</td>
                 <td class="no-print" style="border:1px solid #cbd5e1; padding:4px 6px; white-space:nowrap;">
-                    <button type="button" class="btn btn-sm" style="background:#7c3aed; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:4px;" onclick="openManualAttModal('${r.card_no}')" title="ম্যানুয়াল ইন/আউট বা শুক্রবার ডিউটি সেট করুন">
-                        ✏️ ইন/আউট
+                    <button type="button" class="btn btn-sm" style="background:#7c3aed; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:3px;" onclick="openManualAttModal('${r.card_no}')" title="ম্যানুয়াল ইন/আউট, অনুপস্থিত বা শুক্রবার ডিউটি সেট করুন">
+                        ✏️ এডিট
                     </button>
+                    ${(r.status === 'Present' || r.status === 'Late') ? `<button type="button" class="btn btn-sm" style="background:#dc2626; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:3px;" onclick="quickMarkManualAbsent('${r.card_no}', '${(r.name || '').replace(/'/g, "\\'")}')" title="ভুলবশত প্রেজেন্ট বাতিল করে ১-ক্লিকে অনুপস্থিত (Absent) করুন">❌ অ্যাবসেন্ট</button>` : ''}
                     <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" onclick="openIndividualMonthlyAttModal('${r.card_no}')" title="১-ক্লিকে এই কর্মীর পুরো মাসের হাজিরা দেখুন">
                         👁️ বিস্তারিত
                     </button>
@@ -4434,7 +4435,9 @@ function openManualAttModal(cardNo) {
     const defDayOut = isHoEmp ? '18:00' : '17:00';
 
     const friModeEl = document.getElementById('man_friday_mode');
+    const statusOvEl = document.getElementById('man_status_override');
     if (existingRec && existingRec.is_manual) {
+        if (statusOvEl) statusOvEl.value = (existingRec.status_override === 'Absent' || existingRec.status === 'Absent') ? 'Absent' : 'Present';
         if (shiftEl) shiftEl.value = existingRec.shift_type === 'Night' ? 'Night' : 'Day';
         if (inEl) inEl.value = existingRec.manual_in_raw || _ampmTo24h(existingRec.in_time) || defDayIn;
         if (outEl) outEl.value = existingRec.manual_out_raw || _ampmTo24h(existingRec.out_time) || defDayOut;
@@ -4443,6 +4446,7 @@ function openManualAttModal(cardNo) {
         if (friModeEl) friModeEl.value = (existingRec.friday_duty_mode === 'ot') ? 'ot' : 'general';
         if (delBtn) delBtn.style.display = 'inline-block';
     } else if (existingRec) {
+        if (statusOvEl) statusOvEl.value = 'Present';
         const isNight = existingRec.shift_type === 'Night';
         if (shiftEl) shiftEl.value = isNight ? 'Night' : 'Day';
         if (inEl) inEl.value = _ampmTo24h(existingRec.in_time) || (isNight ? '20:00' : defDayIn);
@@ -4451,6 +4455,7 @@ function openManualAttModal(cardNo) {
         if (noteEl) noteEl.value = '';
         if (friModeEl) friModeEl.value = (existingRec.friday_duty_mode === 'ot') ? 'ot' : (currentDailyFridayMode || 'general');
     } else {
+        if (statusOvEl) statusOvEl.value = 'Present';
         if (shiftEl) shiftEl.value = 'Day';
         if (inEl) inEl.value = defDayIn;
         if (outEl) outEl.value = defDayOut;
@@ -4460,6 +4465,7 @@ function openManualAttModal(cardNo) {
     }
 
     onManualDateChange();
+    onManualStatusChange();
     modal.style.display = 'flex';
 }
 
@@ -4568,12 +4574,71 @@ async function setFridayDutyMode(mode) {
     }
 }
 
+function onManualStatusChange() {
+    const statusOv = document.getElementById('man_status_override')?.value || 'Present';
+    const isAbsent = (statusOv === 'Absent');
+    const absBanner = document.getElementById('man_absent_banner');
+    const friBanner = document.getElementById('man_friday_banner');
+    const saveBtn = document.getElementById('btnSaveManualAtt');
+    if (absBanner) absBanner.style.display = isAbsent ? 'block' : 'none';
+    document.querySelectorAll('#manualAttModal .man-present-field').forEach(el => {
+        if (el.id === 'man_friday_mode_wrap') return;
+        el.style.display = isAbsent ? 'none' : '';
+    });
+    if (isAbsent) {
+        if (friBanner) friBanner.style.display = 'none';
+        const fmw = document.getElementById('man_friday_mode_wrap');
+        if (fmw) fmw.style.display = 'none';
+        if (saveBtn) {
+            saveBtn.innerText = '❌ ম্যানুয়াল অনুপস্থিত (Absent) সেভ করুন';
+            saveBtn.style.background = '#dc2626';
+            saveBtn.style.borderColor = '#dc2626';
+        }
+    } else {
+        if (saveBtn) {
+            saveBtn.innerText = '💾 ম্যানুয়াল হাজিরা সেভ করুন';
+            saveBtn.style.background = '#7c3aed';
+            saveBtn.style.borderColor = '#7c3aed';
+        }
+        onManualDateChange();
+    }
+}
+
+async function quickMarkManualAbsent(cardNo, empName) {
+    const dateVal = document.getElementById('dailyAttDateInput')?.value || '';
+    if (!dateVal || !cardNo) return;
+    if (!confirm(`কর্মী ID ${cardNo} (${empName})-কে ${dateVal} তারিখে ভুলবশত প্রেজেন্ট বাতিল করে "অনুপস্থিত (Absent)" হিসেবে সেভ করবেন?`)) return;
+    try {
+        const res = await fetch('/api/manual-attendance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                emp_id: String(cardNo),
+                att_date: dateVal,
+                status_override: 'Absent',
+                note: 'ভুল প্রেজেন্ট বাতিল (ম্যানুয়াল অনুপস্থিত)'
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            await loadDailyAttendance(dateVal);
+            if (typeof loadDashboard === 'function') loadDashboard(true);
+            alert(`✅ ${data.message}`);
+        } else {
+            alert(`⚠️ ${data.message || 'সেভ করা যায়নি।'}`);
+        }
+    } catch (err) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
 function onManualFridayCheckboxChange() {
+    const isAbsent = (document.getElementById('man_status_override')?.value === 'Absent');
     const friChk = document.getElementById('man_is_friday');
     const isRange = document.getElementById('man_is_range')?.checked || false;
     const modeWrap = document.getElementById('man_friday_mode_wrap');
     if (modeWrap) {
-        modeWrap.style.display = (!isRange && friChk && friChk.checked) ? 'block' : 'none';
+        modeWrap.style.display = (!isAbsent && !isRange && friChk && friChk.checked) ? 'block' : 'none';
     }
 }
 
@@ -4618,9 +4683,10 @@ async function saveManualAttendance(e) {
     const shift_type = document.getElementById('man_shift')?.value || 'Day';
     const in_time = document.getElementById('man_in_time')?.value || '';
     const out_time = document.getElementById('man_out_time')?.value || '';
-    const is_friday_duty = document.getElementById('man_is_friday')?.checked || false;
+    const status_override = document.getElementById('man_status_override')?.value || 'Present';
+    const is_friday_duty = (status_override === 'Absent') ? false : (document.getElementById('man_is_friday')?.checked || false);
     const friday_duty_mode = is_friday_duty ? (document.getElementById('man_friday_mode')?.value || 'general') : '';
-    const ot_hours_override = document.getElementById('man_ot_override')?.value ?? '';
+    const ot_hours_override = (status_override === 'Absent') ? '0' : (document.getElementById('man_ot_override')?.value ?? '');
     const note = document.getElementById('man_note')?.value || '';
 
     if (is_range && att_end_date && att_end_date < att_date) {
@@ -4628,7 +4694,7 @@ async function saveManualAttendance(e) {
         return;
     }
 
-    const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, ot_hours_override, note };
+    const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, status_override, ot_hours_override, note };
     if (is_range && att_end_date) {
         payload.att_end_date = att_end_date;
         payload.skip_fridays = document.getElementById('man_skip_fridays')?.checked ?? true;
