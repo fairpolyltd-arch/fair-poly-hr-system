@@ -3695,6 +3695,21 @@
                             <span>পেন্ডিং মেশিন ID কিউ: —</span>
                         </div>
                     </div>
+
+                    <!-- FRIDAY DUTY MODE BAR (AUTO-SHOWN ON FRIDAYS FOR BIOMETRIC PUNCHES) -->
+                    <div id="fridayDutyModeBar" style="display:none; margin-top:12px; background:#fffbeb; border:1.5px solid #f59e0b; border-radius:8px; padding:10px 14px; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+                        <div style="font-size:13px; color:#78350f; font-weight:700;">
+                            📅 <span id="fridayDutyBarDateLbl">শুক্রবার</span> — শুক্রবারে পাঞ্চকৃত কর্মীদের ডিউটি ধরন নির্বাচন করুন:
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                            <button type="button" id="btnFriModeGeneral" onclick="setFridayDutyMode('general')" style="padding:7px 14px; border-radius:7px; font-size:12.5px; font-weight:700; cursor:pointer; border:1.5px solid #0284c7; background:#ffffff; color:#0369a1;">
+                                🏢 জেনারেল ডিউটি (General — ৫টার পর ওটি)
+                            </button>
+                            <button type="button" id="btnFriModeOt" onclick="setFridayDutyMode('ot')" style="padding:7px 14px; border-radius:7px; font-size:12.5px; font-weight:700; cursor:pointer; border:1.5px solid #ea580c; background:#ffffff; color:#c2410c;">
+                                ⚡ ওটি ডিউটি (OT — লাঞ্চ বাদে ৮ ঘণ্টা ওটি)
+                            </button>
+                        </div>
+                    </div>
                     
                     <div id="zkSyncNotice" style="margin-top:12px; padding:10px 14px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#92400e; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                         <div>
@@ -4336,7 +4351,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261215c"></script>
+    <script src="/static/js/app.js?v=20261219a"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
@@ -4408,7 +4423,7 @@
                         </div>
 
                         <div id="man_friday_banner" style="grid-column:span 2; display:none; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:8px 12px; border-radius:6px; font-size:12.5px; font-weight:600;">
-                            📅 নির্বাচিত তারিখটি <strong>শুক্রবার (Friday)</strong>! সেভ করলে এটি শুক্রবার বিশেষ ডিউটি হিসেবে হাজিরা ও স্যালারি শিটে যুক্ত হবে।
+                            📅 নির্বাচিত তারিখটি <strong>শুক্রবার (Friday)</strong>! নিচে জেনারেল নাকি ওটি (OT) ডিউটি নির্বাচন করুন — সে অনুযায়ী হাজিরা, ওটি ও স্যালারি হিসাব হবে।
                         </div>
 
                         <div class="form-group">
@@ -4420,9 +4435,17 @@
                         </div>
                         <div class="form-group" style="display:flex; align-items:center; padding-top:20px;">
                             <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; color:#5b21b6; cursor:pointer;">
-                                <input type="checkbox" id="man_is_friday" style="width:16px; height:16px;">
+                                <input type="checkbox" id="man_is_friday" onchange="onManualFridayCheckboxChange()" style="width:16px; height:16px;">
                                 📅 শুক্রবার ডিউটি (Friday Duty)
                             </label>
+                        </div>
+
+                        <div id="man_friday_mode_wrap" class="form-group" style="grid-column:span 2; display:none; background:#fff7ed; border:1px solid #fdba74; border-radius:7px; padding:10px 12px;">
+                            <label style="font-weight:700; font-size:12.5px; color:#9a3412; display:block; margin-bottom:5px;">⚡ শুক্রবারের ডিউটি হিসাবের ধরন (General vs OT):</label>
+                            <select id="man_friday_mode" style="width:100%; padding:8px; border:1.5px solid #f97316; border-radius:6px; font-size:13px; font-weight:700; background:white; color:#0f172a;">
+                                <option value="general">🏢 জেনারেল ডিউটি (General — সাধারণ কর্মদিবস, ৫টার পর থেকে ওটি)</option>
+                                <option value="ot">⚡ ওটি ডিউটি (OT — গার্মেন্টস স্ট্যান্ডার্ড: ১ ঘণ্টা লাঞ্চ বাদে ৮ ঘণ্টা ওটি)</option>
+                            </select>
                         </div>
 
                         <div class="form-group">

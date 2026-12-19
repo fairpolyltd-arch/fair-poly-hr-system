@@ -2665,6 +2665,9 @@ def api_manual_attendance():
     skip_holidays = bool(data.get('skip_holidays', is_range)) if is_range else False
     skip_existing_punches = bool(data.get('skip_existing_punches', False)) if is_range else False
     explicit_friday_flag = bool(data.get('is_friday_duty', False))
+    fri_mode_raw = str(data.get('friday_duty_mode', '') or '').strip().lower()
+    friday_duty_mode = fri_mode_raw if fri_mode_raw in ('general', 'ot') else ''
+    _ensure_friday_duty_schema(conn)
 
     ot_raw = data.get('ot_hours_override', '')
     ot_override = None
@@ -2730,22 +2733,24 @@ def api_manual_attendance():
             continue
 
         row_is_fri_duty = 1 if (is_fri or (not is_range and explicit_friday_flag)) else 0
+        row_fri_mode = (friday_duty_mode or 'general') if row_is_fri_duty else ''
         for eid in target_ids:
             if skip_existing_punches and (eid, d_iso) in existing_punch_pairs:
                 skipped_punch_entries += 1
                 continue
             cur.execute('''
-                INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO manual_attendance (emp_id, att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, ot_hours_override, note, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(emp_id, att_date) DO UPDATE SET
                     shift_type = excluded.shift_type,
                     in_time = excluded.in_time,
                     out_time = excluded.out_time,
                     is_friday_duty = excluded.is_friday_duty,
+                    friday_duty_mode = excluded.friday_duty_mode,
                     ot_hours_override = excluded.ot_hours_override,
                     note = excluded.note,
                     updated_at = CURRENT_TIMESTAMP
-            ''', (eid, d_iso, shift_type, in_time, out_time, row_is_fri_duty, ot_override, note))
+            ''', (eid, d_iso, shift_type, in_time, out_time, row_is_fri_duty, row_fri_mode, ot_override, note))
             saved_entries += 1
             saved_dates_set.add(d_iso)
         cur_d += timedelta(days=1)
@@ -2764,7 +2769,10 @@ def api_manual_attendance():
         skip_note = f' ({", ".join(skip_parts)} বাদ দেওয়া হয়েছে)' if skip_parts else ''
         msg = f'{_iso_to_bn_date(att_date)} থেকে {_iso_to_bn_date(att_end_date)} পর্যন্ত {len(target_ids)} জন কর্মীর মোট {len(saved_dates_set)} দিনের ({saved_entries} টি) ম্যানুয়াল হাজিরা সফলভাবে সেভ হয়েছে!{skip_note}'
     else:
-        duty_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)' if (dt_start.weekday() == 4 or explicit_friday_flag) else 'ম্যানুয়াল ইন/আউট'
+        if dt_start.weekday() == 4 or explicit_friday_flag:
+            duty_lbl = 'শুক্রবার ওটি ডিউটি (OT)' if friday_duty_mode == 'ot' else 'শুক্রবার জেনারেল ডিউটি (General)'
+        else:
+            duty_lbl = 'ম্যানুয়াল ইন/আউট'
         msg = f'{att_date} তারিখে মোট {len(target_ids)} জন কর্মীর {duty_lbl} সফলভাবে সংরক্ষিত হয়েছে!'
 
     return jsonify({
@@ -3029,23 +3037,158 @@ def calc_ot_hours(extra_minutes):
     else:
         return full_hrs
 
+
+def _calc_friday_ot_hours(in_dt, out_dt):
+    """
+    Bangladesh Garments Standard Friday OT calculation:
+    If total worked span >= 6 hours (360 mins, e.g. 08:00 AM - 05:00 PM = 9h),
+    deduct 1 hour (60 mins) lunch break -> 8 hours OT; otherwise count full worked minutes.
+    Applies standard 45-min rounding rule via calc_ot_hours().
+    """
+    if not in_dt or not out_dt or out_dt <= in_dt:
+        return 0
+    total_mins = int((out_dt - in_dt).total_seconds() // 60)
+    net_mins = (total_mins - 60) if total_mins >= 360 else total_mins
+    return calc_ot_hours(max(0, net_mins))
+
+
+_friday_duty_cache = {'loaded': False, 'map': {}}
+
+
+def _ensure_friday_duty_schema(conn=None):
+    own_conn = False
+    if conn is None:
+        conn = get_db()
+        own_conn = True
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS friday_duty_settings (
+            friday_date TEXT PRIMARY KEY,
+            duty_mode TEXT NOT NULL DEFAULT 'general',
+            note TEXT DEFAULT '',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    try:
+        cols = [r[1] for r in cur.execute("PRAGMA table_info(manual_attendance)").fetchall()]
+        if cols and 'friday_duty_mode' not in cols:
+            cur.execute("ALTER TABLE manual_attendance ADD COLUMN friday_duty_mode TEXT DEFAULT ''")
+    except Exception:
+        pass
+    if own_conn:
+        conn.commit()
+        conn.close()
+
+
+def _invalidate_friday_duty_cache():
+    _friday_duty_cache['loaded'] = False
+    _friday_duty_cache['map'] = {}
+
+
+def _get_friday_duty_modes_map(conn=None):
+    if _friday_duty_cache['loaded'] and conn is None:
+        return _friday_duty_cache['map']
+    own_conn = False
+    if conn is None:
+        conn = get_db()
+        own_conn = True
+    _ensure_friday_duty_schema(conn)
+    res = {}
+    try:
+        for r in conn.execute("SELECT friday_date, duty_mode FROM friday_duty_settings").fetchall():
+            dk = str(r['friday_date'] or '').strip()
+            dm = str(r['duty_mode'] or 'general').strip().lower()
+            if dk and dm in ('general', 'ot'):
+                res[dk] = dm
+    except Exception:
+        pass
+    if own_conn:
+        conn.close()
+        _friday_duty_cache['map'] = res
+        _friday_duty_cache['loaded'] = True
+    return res
+
+
+@app.route('/api/friday-duty-mode', methods=['GET', 'POST'])
+def api_friday_duty_mode():
+    """Get or set Friday Duty Mode ('general' vs 'ot') for a specific Friday date."""
+    conn = get_db()
+    _ensure_friday_duty_schema(conn)
+    if request.method == 'GET':
+        date_arg = (request.args.get('date') or '').strip()
+        fmap = _get_friday_duty_modes_map(conn)
+        conn.close()
+        return jsonify({
+            'success': True,
+            'date': date_arg,
+            'duty_mode': fmap.get(date_arg, 'general') if date_arg else '',
+            'is_explicit': bool(date_arg and date_arg in fmap),
+            'all_modes': fmap
+        })
+
+    data = request.json or {}
+    f_date = (data.get('friday_date') or data.get('date') or '').strip()
+    mode = str(data.get('duty_mode') or 'general').strip().lower()
+    note = str(data.get('note') or '').strip()
+
+    if not f_date:
+        conn.close()
+        return jsonify({'success': False, 'message': 'শুক্রবারের তারিখ দেওয়া হয়নি।'}), 400
+    try:
+        datetime.strptime(f_date, '%Y-%m-%d').date()
+    except Exception:
+        conn.close()
+        return jsonify({'success': False, 'message': 'তারিখের ফরম্যাট সঠিক নয় (YYYY-MM-DD)।'}), 400
+
+    if mode not in ('general', 'ot'):
+        conn.close()
+        return jsonify({'success': False, 'message': "মোড অবশ্যই 'general' অথবা 'ot' হতে হবে।"}), 400
+
+    conn.execute("""
+        INSERT INTO friday_duty_settings (friday_date, duty_mode, note, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(friday_date) DO UPDATE SET
+            duty_mode = excluded.duty_mode,
+            note = excluded.note,
+            updated_at = CURRENT_TIMESTAMP
+    """, (f_date, mode, note))
+    conn.commit()
+    conn.close()
+    _invalidate_friday_duty_cache()
+
+    lbl = '⚡ শুক্রবার ওটি ডিউটি (গার্মেন্টস স্ট্যান্ডার্ড: ১ ঘণ্টা লাঞ্চ বাদে পুরো সময় ওটি)' if mode == 'ot' else '🏢 শুক্রবার জেনারেল ডিউটি (সাধারণ কর্মদিবস, ৫টার পর থেকে ওটি)'
+    return jsonify({
+        'success': True,
+        'date': f_date,
+        'duty_mode': mode,
+        'message': f'{_iso_to_bn_date(f_date)} তারিখের জন্য {lbl} সেট করা হয়েছে!'
+    })
+
+
 def is_single_day_shift_section(section=''):
     """Cartoon (Carton) and Head Office always work Day Shift only; other sections rotate weekly Day/Night."""
     s = str(section or '').lower().strip()
     return ('cartoon' in s or 'carton' in s or 'head office' in s or 'office' in s)
 
+
+def is_rotating_shift_section(section=''):
+    """Poly, Jacquard, and Crochet sections alternate weekly between Day Shift and Night Shift."""
+    s = str(section or '').lower().strip()
+    return ('poly' in s or 'jacquard' in s or 'crochet' in s)
+
+
 def get_factory_week_saturday(d):
     """Factory work week runs Saturday (offset 0) through Thursday (offset 5), Friday (offset 6) off."""
     return d - timedelta(days=(d.weekday() - 5) % 7)
 
-def detect_weekly_shift(punches, target_date, section='', _cache=None):
+def detect_weekly_shift(punches, target_date, section='', _cache=None, _depth=0):
     """
     Detect whether a worker is on 'Day' or 'Night' shift for the Saturday-Thursday week
     containing target_date.
     - Cartoon & Head Office -> ALWAYS 'Day'.
-    - Poly, Crochet, Jacquard, Factory staff -> Weekly rotating Day / Night based on
-      weekly punch pattern (Sat start, early-morning 01:00-05:30 out-punches, Friday
-      morning Thu-night out-punch, 5 PM out-punches, and 12-hour shift arrival/exit timing).
+    - Poly, Crochet, Jacquard -> Weekly rotating Day / Night. If the worker has NO punches
+      yet in the current week (e.g. Saturday morning before 8 PM Night Shift starts), automatically
+      inspects LAST week's shift and flips it (Last Week Day -> This Week Night; Last Week Night -> This Week Day).
     """
     if is_single_day_shift_section(section):
         return 'Day'
@@ -3147,6 +3290,19 @@ def detect_weekly_shift(punches, target_date, section='', _cache=None):
             elif e_t >= datetime_time(20, 0) and m_t <= datetime_time(8, 5):
                 day_score += 3
 
+    # Auto-flip weekly shift for Poly, Jacquard & Crochet when no punches exist yet in this week:
+    # Last week Day -> This week Night; Last week Night -> This week Day!
+    if night_score == 0 and day_score == 0 and _depth == 0 and is_rotating_shift_section(section):
+        prev_sat = week_sat - timedelta(days=7)
+        prev_fri_end = week_sat - timedelta(days=1)
+        prev_week_has_punches = any((prev_sat - timedelta(days=1)) <= p.date() <= prev_fri_end for p in punches)
+        if prev_week_has_punches:
+            prev_shift = detect_weekly_shift(punches, prev_sat, section=section, _cache=_cache, _depth=1)
+            result = 'Night' if prev_shift == 'Day' else 'Day'
+            if _cache is not None:
+                _cache[week_sat] = result
+            return result
+
     result = 'Night' if night_score > day_score else 'Day'
     if _cache is not None:
         _cache[week_sat] = result
@@ -3194,6 +3350,13 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
         m_is_fri = bool(manual_rec.get('is_friday_duty')) or is_friday
         m_note = str(manual_rec.get('note') or '').strip()
         m_ot_ov = manual_rec.get('ot_hours_override')
+        m_fri_mode = ''
+        if m_is_fri:
+            raw_fm = str(manual_rec.get('friday_duty_mode') or '').strip().lower()
+            if raw_fm in ('general', 'ot'):
+                m_fri_mode = raw_fm
+            else:
+                m_fri_mode = _get_friday_duty_modes_map().get(cur_date.strftime('%Y-%m-%d'), 'general')
 
         in_dt = None
         out_dt = None
@@ -3221,13 +3384,16 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             if m_ot_ov is not None:
                 ot = round(float(m_ot_ov), 1)
             elif not no_ot:
-                if m_shift == 'Night':
-                    shift_end = datetime.combine(next_date, datetime_time(5, 0))
+                if m_is_fri and m_fri_mode == 'ot':
+                    ot = _calc_friday_ot_hours(in_dt, out_dt)
                 else:
-                    shift_end = datetime.combine(cur_date, datetime_time(17, 0))
-                if out_dt > shift_end:
-                    extra = int((out_dt - shift_end).total_seconds() // 60)
-                    ot = calc_ot_hours(extra)
+                    if m_shift == 'Night':
+                        shift_end = datetime.combine(next_date, datetime_time(5, 0))
+                    else:
+                        shift_end = datetime.combine(cur_date, datetime_time(17, 0))
+                    if out_dt > shift_end:
+                        extra = int((out_dt - shift_end).total_seconds() // 60)
+                        ot = calc_ot_hours(extra)
         elif m_ot_ov is not None:
             ot = round(float(m_ot_ov), 1)
 
@@ -3241,9 +3407,14 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 is_late = in_dt.time() > datetime_time(8, 15)
 
         if m_is_fri:
-            status_bn = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
-            shift_badge = '📅 শুক্রবার ডিউটি'
-            shift_lbl = 'শুক্রবার ডিউটি (ম্যানুয়াল)'
+            if m_fri_mode == 'ot':
+                status_bn = 'শুক্রবার ওটি ডিউটি (ম্যানুয়াল)'
+                shift_badge = '⚡ শুক্রবার ওটি'
+                shift_lbl = 'শুক্রবার ওটি ডিউটি (গার্মেন্টস স্ট্যান্ডার্ড)'
+            else:
+                status_bn = 'শুক্রবার জেনারেল (ম্যানুয়াল)'
+                shift_badge = '🏢 শুক্রবার জেনারেল'
+                shift_lbl = 'শুক্রবার জেনারেল ডিউটি (ম্যানুয়াল)'
         elif is_ho and m_shift != 'Night':
             status_bn = 'বিলম্ব (ম্যানুয়াল)' if is_late else 'উপস্থিত (ম্যানুয়াল)'
             shift_badge = '🏢 অফিস (৯টা–৬টা)'
@@ -3271,6 +3442,7 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
             'day_punches': (1 if in_dt else 0) + (1 if out_dt else 0),
             'is_manual': True,
             'is_friday_duty': m_is_fri,
+            'friday_duty_mode': m_fri_mode,
             'manual_in_raw': m_in_raw,
             'manual_out_raw': m_out_raw,
             'manual_ot_override': m_ot_ov,
@@ -3282,10 +3454,13 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
 
     weekly_shift = detect_weekly_shift(all_punches, cur_date, section=section, _cache=week_cache)
 
-    # Friday (Weekly Off): if a Night-shift worker only punched out Thursday night's shift in the morning
-    # (<= 10:30 AM) with no daytime/evening work, Friday is still Weekly Off (not double-counted as Present).
+    # Friday (Weekly Off / Friday General Duty / Friday OT Duty):
+    # If Thursday had a Night-shift IN (>= 18:30), ignore Friday early-morning OUT punch (<= 10:30 AM)
+    # so Thursday night's shift exit isn't double-counted as Friday work.
     if is_friday:
-        fri_work_pts = [p for p in t_pts if p.time() > datetime_time(10, 30)]
+        prev_thu = cur_date - timedelta(days=1)
+        prev_thu_night_in = any(p.date() == prev_thu and p.time() >= datetime_time(18, 30) for p in all_punches)
+        fri_work_pts = [p for p in t_pts if p.time() > datetime_time(10, 30)] if prev_thu_night_in else list(t_pts)
         if not fri_work_pts:
             return {
                 'shift': 'সাপ্তাহিক ছুটি',
@@ -3301,6 +3476,63 @@ def evaluate_worker_day(card, cur_date, all_punches, section='', designation='',
                 'weekly_shift': weekly_shift,
                 'day_punches': 0
             }
+
+        # Worker punched for Friday duty! Apply Friday General vs Friday OT mode
+        fri_mode = _get_friday_duty_modes_map().get(cur_date.strftime('%Y-%m-%d'), 'general')
+        in_dt = fri_work_pts[0]
+        is_fri_night = (in_dt.time() >= datetime_time(18, 0))
+        if is_fri_night:
+            next_morn_out = [p for p in next_pts if p.time() <= datetime_time(10, 30)]
+            same_night_out = [p for p in fri_work_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
+            out_dt = next_morn_out[-1] if next_morn_out else (same_night_out[-1] if same_night_out else None)
+            p_cnt_fri = len(fri_work_pts) + (len(next_morn_out) if next_morn_out else 0)
+        else:
+            out_cand_fri = [p for p in fri_work_pts if (p - in_dt).total_seconds() >= MIN_OUT_GAP_SEC]
+            out_dt = out_cand_fri[-1] if out_cand_fri else None
+            p_cnt_fri = len(fri_work_pts)
+
+        ot = 0
+        if out_dt and out_dt >= in_dt:
+            out_str = fmt_ampm(out_dt)
+            diff_sec = int((out_dt - in_dt).total_seconds())
+            dur_str = f"{diff_sec // 3600} ঘণ্টা {(diff_sec % 3600) // 60} মিনিট"
+            if not no_ot:
+                if fri_mode == 'ot':
+                    ot = _calc_friday_ot_hours(in_dt, out_dt)
+                else:
+                    shift_end = datetime.combine(next_date, datetime_time(5, 0)) if is_fri_night else datetime.combine(cur_date, datetime_time(17, 0))
+                    if out_dt > shift_end:
+                        extra = int((out_dt - shift_end).total_seconds() // 60)
+                        ot = calc_ot_hours(extra)
+        else:
+            out_str = '—'
+            dur_str = 'চলমান (আউট পাঞ্চ বাকি)' if is_today else 'আউট পাঞ্চ নেই'
+
+        if fri_mode == 'ot':
+            fri_shift_lbl = 'শুক্রবার ওটি ডিউটি (গার্মেন্টস স্ট্যান্ডার্ড)'
+            fri_badge = '⚡ শুক্রবার ওটি'
+            fri_status_bn = 'শুক্রবার ওটি ডিউটি'
+        else:
+            fri_shift_lbl = 'শুক্রবার জেনারেল ডিউটি'
+            fri_badge = '🏢 শুক্রবার জেনারেল'
+            fri_status_bn = 'শুক্রবার জেনারেল ডিউটি'
+
+        return {
+            'shift': fri_shift_lbl,
+            'shift_type': 'Night' if is_fri_night else 'Day',
+            'shift_badge': fri_badge,
+            'in_time': fmt_ampm(in_dt),
+            'out_time': out_str,
+            'duration': dur_str,
+            'ot_hours': ot,
+            'punch_count': p_cnt_fri,
+            'status': 'Present',
+            'status_bn': fri_status_bn,
+            'weekly_shift': weekly_shift,
+            'day_punches': p_cnt_fri,
+            'is_friday_duty': True,
+            'friday_duty_mode': fri_mode
+        }
 
     # Declared Government / Factory Holiday (checked immediately from factory_holidays table)
     hmap = _get_active_holidays_map()
@@ -3623,10 +3855,10 @@ def get_daily_attendance():
         card_k = str(r[0]).strip()
         emp_leave_map[card_k] = get_employee_leave_dates(r[8], r[9], r[10], r[11], r[12])
 
-    # 4. Collect all punches for each card across the full factory week (prev Friday .. this week's Friday + next day)
-    #    so weekly rotating Day/Night shift detection has full Sat-Thu context!
+    # 4. Collect all punches for each card across LAST week + THIS week (week_sat - 8 days .. week_sat + 6 days)
+    #    so Poly/Jacquard/Crochet weekly Day/Night auto-flip has full last-week context even on Saturday morning!
     week_sat = get_factory_week_saturday(t_date)
-    range_start = min(prev_date, week_sat - timedelta(days=1))
+    range_start = min(prev_date, week_sat - timedelta(days=8))
     range_end = max(next_date, week_sat + timedelta(days=6))
     emp_punches_dt = {}
 
@@ -3774,6 +4006,7 @@ def get_daily_attendance():
             'status_bn': res['status_bn'],
             'is_manual': bool(res.get('is_manual', False)),
             'is_friday_duty': bool(res.get('is_friday_duty', False)),
+            'friday_duty_mode': res.get('friday_duty_mode', ''),
             'manual_in_raw': res.get('manual_in_raw', ''),
             'manual_out_raw': res.get('manual_out_raw', ''),
             'manual_ot_override': res.get('manual_ot_override'),
@@ -3781,10 +4014,14 @@ def get_daily_attendance():
         })
 
     day_hol_info = _get_active_holidays_map().get(t_date)
+    is_friday_day = (t_date.weekday() == 4)
+    day_fri_mode = _get_friday_duty_modes_map().get(date_str, 'general') if is_friday_day else ''
     return jsonify({
         'success': True,
         'date': date_str,
         'today_date': today_str,
+        'is_friday': is_friday_day,
+        'friday_duty_mode': day_fri_mode,
         'is_holiday': bool(day_hol_info),
         'holiday_title': (day_hol_info.get('title_bn') if day_hol_info else ''),
         'holiday_category': (day_hol_info.get('category') if day_hol_info else ''),
@@ -3846,7 +4083,7 @@ def get_month_punches_all(year, month):
     Returns: dict of card_no -> list of datetime
     """
     _, num_days = calendar.monthrange(year, month)
-    start_dt = datetime(year, month, 1, 0, 0, 0) - timedelta(days=7)
+    start_dt = datetime(year, month, 1, 0, 0, 0) - timedelta(days=14)
     end_dt = datetime(year, month, num_days, 23, 59, 59) + timedelta(days=7)
     
     start_str = start_dt.strftime('%Y-%m-%d %H:%M:%S')

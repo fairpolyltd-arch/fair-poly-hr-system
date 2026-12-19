@@ -3897,6 +3897,7 @@ async function loadDailyAttendance(targetDate) {
             currentDailyAttRecords = data.records || [];
             if (dateInput && data.date) dateInput.value = data.date;
             if (titleEl && data.date) titleEl.innerText = data.date;
+            renderFridayDutyModeBar(Boolean(data.is_friday), data.friday_duty_mode || 'general', data.date || '');
 
             // Populate quick dates dropdown
             const quickSel = document.getElementById('dailyAttQuickDateSelect');
@@ -4432,12 +4433,14 @@ function openManualAttModal(cardNo) {
     const defDayIn = isHoEmp ? '09:00' : '08:00';
     const defDayOut = isHoEmp ? '18:00' : '17:00';
 
+    const friModeEl = document.getElementById('man_friday_mode');
     if (existingRec && existingRec.is_manual) {
         if (shiftEl) shiftEl.value = existingRec.shift_type === 'Night' ? 'Night' : 'Day';
         if (inEl) inEl.value = existingRec.manual_in_raw || _ampmTo24h(existingRec.in_time) || defDayIn;
         if (outEl) outEl.value = existingRec.manual_out_raw || _ampmTo24h(existingRec.out_time) || defDayOut;
         if (otEl) otEl.value = (existingRec.manual_ot_override !== null && existingRec.manual_ot_override !== undefined) ? existingRec.manual_ot_override : '';
         if (noteEl) noteEl.value = existingRec.manual_note || '';
+        if (friModeEl) friModeEl.value = (existingRec.friday_duty_mode === 'ot') ? 'ot' : 'general';
         if (delBtn) delBtn.style.display = 'inline-block';
     } else if (existingRec) {
         const isNight = existingRec.shift_type === 'Night';
@@ -4446,12 +4449,14 @@ function openManualAttModal(cardNo) {
         if (outEl) outEl.value = _ampmTo24h(existingRec.out_time) || (isNight ? '04:00' : defDayOut);
         if (otEl) otEl.value = '';
         if (noteEl) noteEl.value = '';
+        if (friModeEl) friModeEl.value = (existingRec.friday_duty_mode === 'ot') ? 'ot' : (currentDailyFridayMode || 'general');
     } else {
         if (shiftEl) shiftEl.value = 'Day';
         if (inEl) inEl.value = defDayIn;
         if (outEl) outEl.value = defDayOut;
         if (otEl) otEl.value = '';
         if (noteEl) noteEl.value = '';
+        if (friModeEl) friModeEl.value = currentDailyFridayMode || 'general';
     }
 
     onManualDateChange();
@@ -4514,6 +4519,64 @@ function updateManualRangeSummary() {
     box.innerText = `📆 মোট ${toBnNum(total)} দিন (${skipFri ? `শুক্রবার ${toBnNum(fri)} দিন বাদে ≈ ${toBnNum(workDays)} কর্মদিবস` : 'শুক্রবারসহ'})`;
 }
 
+let currentDailyFridayMode = 'general';
+
+function renderFridayDutyModeBar(isFriday, dutyMode, dateStr) {
+    const bar = document.getElementById('fridayDutyModeBar');
+    if (!bar) return;
+    currentDailyFridayMode = (dutyMode === 'ot') ? 'ot' : 'general';
+    if (!isFriday) {
+        bar.style.display = 'none';
+        return;
+    }
+    bar.style.display = 'flex';
+    const lbl = document.getElementById('fridayDutyBarDateLbl');
+    if (lbl) lbl.innerText = `শুক্রবার (${dateStr})`;
+    const btnGen = document.getElementById('btnFriModeGeneral');
+    const btnOt = document.getElementById('btnFriModeOt');
+    if (btnGen) {
+        const activeGen = (currentDailyFridayMode === 'general');
+        btnGen.style.background = activeGen ? '#0284c7' : '#ffffff';
+        btnGen.style.color = activeGen ? '#ffffff' : '#0369a1';
+    }
+    if (btnOt) {
+        const activeOt = (currentDailyFridayMode === 'ot');
+        btnOt.style.background = activeOt ? '#ea580c' : '#ffffff';
+        btnOt.style.color = activeOt ? '#ffffff' : '#c2410c';
+    }
+}
+
+async function setFridayDutyMode(mode) {
+    const dateVal = document.getElementById('dailyAttDateInput')?.value || '';
+    if (!dateVal) return;
+    try {
+        const res = await fetch('/api/friday-duty-mode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ friday_date: dateVal, duty_mode: mode })
+        });
+        const data = await res.json();
+        if (data.success) {
+            renderFridayDutyModeBar(true, data.duty_mode, dateVal);
+            await loadDailyAttendance(dateVal);
+            if (typeof loadDashboard === 'function') loadDashboard(true);
+        } else {
+            alert('⚠️ ' + (data.message || 'সেট করা যায়নি।'));
+        }
+    } catch (err) {
+        alert('❌ সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    }
+}
+
+function onManualFridayCheckboxChange() {
+    const friChk = document.getElementById('man_is_friday');
+    const isRange = document.getElementById('man_is_range')?.checked || false;
+    const modeWrap = document.getElementById('man_friday_mode_wrap');
+    if (modeWrap) {
+        modeWrap.style.display = (!isRange && friChk && friChk.checked) ? 'block' : 'none';
+    }
+}
+
 function onManualDateChange() {
     const dVal = document.getElementById('man_date')?.value;
     const banner = document.getElementById('man_friday_banner');
@@ -4525,6 +4588,7 @@ function onManualDateChange() {
     const isFri = (dt.getDay() === 5); // Friday
     if (banner) banner.style.display = (!isRange && isFri) ? 'block' : 'none';
     if (friChk && !isRange) friChk.checked = isFri;
+    onManualFridayCheckboxChange();
     const endEl = document.getElementById('man_end_date');
     if (isRange && endEl && (!endEl.value || endEl.value < dVal)) {
         endEl.value = dVal;
@@ -4555,6 +4619,7 @@ async function saveManualAttendance(e) {
     const in_time = document.getElementById('man_in_time')?.value || '';
     const out_time = document.getElementById('man_out_time')?.value || '';
     const is_friday_duty = document.getElementById('man_is_friday')?.checked || false;
+    const friday_duty_mode = is_friday_duty ? (document.getElementById('man_friday_mode')?.value || 'general') : '';
     const ot_hours_override = document.getElementById('man_ot_override')?.value ?? '';
     const note = document.getElementById('man_note')?.value || '';
 
@@ -4563,7 +4628,7 @@ async function saveManualAttendance(e) {
         return;
     }
 
-    const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, ot_hours_override, note };
+    const payload = { att_date, shift_type, in_time, out_time, is_friday_duty, friday_duty_mode, ot_hours_override, note };
     if (is_range && att_end_date) {
         payload.att_end_date = att_end_date;
         payload.skip_fridays = document.getElementById('man_skip_fridays')?.checked ?? true;
