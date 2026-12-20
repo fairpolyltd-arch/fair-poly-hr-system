@@ -6308,11 +6308,13 @@ function renderDashboard(data) {
     const topLanPill = document.getElementById('topDailyDevicePill');
     if (topLanPill) {
         if (meta.is_cloud_render) {
-            topLanPill.innerText = '☁️ ক্লাউড অটো-সিঙ্ক';
+            topLanPill.innerText = '☁️ ক্লাউড';
+            topLanPill.title = 'ক্লাউড অটো-সিঙ্ক চালু';
         } else {
-            topLanPill.innerText = meta.device_online
-                ? `🟢 লাইভ LAN (${meta.device_ip || ''})`
-                : `🟡 LAN (${meta.device_ip || ''})`;
+            topLanPill.innerText = meta.device_online ? '🟢 লাইভ LAN' : '🟡 অফলাইন';
+            topLanPill.title = meta.device_online
+                ? `ZKTeco লাইভ LAN সংযুক্ত (${meta.device_ip || ''})`
+                : `ZKTeco LAN অফলাইন (${meta.device_ip || ''})`;
         }
     }
 
@@ -6839,10 +6841,14 @@ function updateLeaveNavBadges(onLeaveCnt, pendingCnt) {
     const sideBadge = document.getElementById('sideLeaveBadge');
     if (topPill) {
         if (pendingCnt > 0) {
-            topPill.style.background = '#d97706';
-            topPill.innerText = `ছুটি: ${toBnNum(onLeaveCnt)} | ⏳ ${toBnNum(pendingCnt)}`;
+            topPill.style.background = '#fef3c7';
+            topPill.style.color = '#b45309';
+            topPill.style.borderColor = '#fde68a';
+            topPill.innerText = `ছুটি: ${toBnNum(onLeaveCnt)} • ⏳ ${toBnNum(pendingCnt)}`;
         } else {
-            topPill.style.background = '#0891b2';
+            topPill.style.background = '#e0f2fe';
+            topPill.style.color = '#0369a1';
+            topPill.style.borderColor = '#bae6fd';
             topPill.innerText = `ছুটি: ${toBnNum(onLeaveCnt)}`;
         }
     }
