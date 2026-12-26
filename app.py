@@ -1993,7 +1993,7 @@ def _publish_db_to_github(sync_device_first=False):
     """Stage and push ONLY personal_files.db to GitHub origin/main if changed (keeps Render DB permanently backed up)."""
     if os.environ.get('RENDER'):
         return False, False, 'এই অপশনটি শুধুমাত্র অফিসের লোকাল পিসি থেকে কাজ করে।'
-    import subprocess
+    import subprocess, shutil
     if not online_publish_lock.acquire(blocking=False):
         return False, False, 'আরেকটি অনলাইন সিঙ্ক ইতিমধ্যেই চলছে, অনুগ্রহ করে একটু পর চেষ্টা করুন।'
     try:
@@ -2002,9 +2002,17 @@ def _publish_db_to_github(sync_device_first=False):
         local_app = env.get('LOCALAPPDATA', '')
         extra_paths = [
             os.path.join(local_app, 'Programs', 'Git', 'cmd'),
+            os.path.join(local_app, 'Programs', 'Git', 'bin'),
+            r'C:\Program Files\Git\cmd',
+            r'C:\Program Files (x86)\Git\cmd',
             os.path.join(local_app, 'Programs', 'gh', 'bin'),
         ]
         env['PATH'] = os.pathsep.join([p for p in extra_paths if p and os.path.isdir(p)] + [env.get('PATH', '')])
+
+        # Resolve absolute git.exe path (Windows CreateProcess ignores custom env['PATH'] for bare 'git')
+        git_exe = shutil.which('git', path=env['PATH']) or shutil.which('git.exe', path=env['PATH'])
+        if not git_exe:
+            return False, False, 'পিসিতে Git (git.exe) পাওয়া যায়নি। অনুগ্রহ করে Git ইনস্টল চেক করুন।'
 
         if sync_device_first:
             try:
@@ -2016,24 +2024,28 @@ def _publish_db_to_github(sync_device_first=False):
         _push_recent_punches_to_cloud(days=3)
 
         # Check if personal_files.db actually changed
-        st_res = subprocess.run(['git', 'status', '--porcelain', 'personal_files.db'], cwd=repo_dir, env=env, capture_output=True, text=True)
+        st_res = subprocess.run([git_exe, 'status', '--porcelain', 'personal_files.db'], cwd=repo_dir, env=env, capture_output=True, text=True)
         if not (st_res.stdout or '').strip():
-            now_str = bd_now().strftime('%I:%M %p')
-            device_att_cache['last_github_sync'] = now_str
-            return True, False, 'ডাটাবেজে কোনো নতুন পরিবর্তন নেই — অনলাইন ইতিমধ্যেই আপডেটেড আছে।'
+            # Even if DB clean, check if local branch has unpushed commits
+            ahead_res = subprocess.run([git_exe, 'rev-list', '--count', 'origin/main..HEAD'], cwd=repo_dir, env=env, capture_output=True, text=True)
+            ahead_cnt = int((ahead_res.stdout or '0').strip() or '0') if ahead_res.returncode == 0 else 0
+            if ahead_cnt == 0:
+                now_str = bd_now().strftime('%I:%M %p')
+                device_att_cache['last_github_sync'] = now_str
+                return True, False, 'ডাটাবেজে কোনো নতুন পরিবর্তন নেই — অনলাইন ইতিমধ্যেই আপডেটেড আছে।'
 
-        subprocess.run(['git', 'add', 'personal_files.db'], cwd=repo_dir, env=env, check=True, capture_output=True, text=True)
-        diff_res = subprocess.run(['git', 'diff', '--cached', '--quiet', 'personal_files.db'], cwd=repo_dir, env=env)
+        subprocess.run([git_exe, 'add', 'personal_files.db'], cwd=repo_dir, env=env, check=True, capture_output=True, text=True)
+        diff_res = subprocess.run([git_exe, 'diff', '--cached', '--quiet', 'personal_files.db'], cwd=repo_dir, env=env)
         if diff_res.returncode != 0:
             ts = bd_now().strftime('%Y-%m-%d %I:%M %p')
             subprocess.run(
-                ['git', 'commit', '-m', f'chore: Auto-sync latest HR database & punches ({ts})'],
+                [git_exe, 'commit', '-m', f'chore: Auto-sync latest HR database & punches ({ts})'],
                 cwd=repo_dir, env=env, check=True, capture_output=True, text=True
             )
 
         push_res = subprocess.run(
-            ['git', 'push', 'origin', 'main'],
-            cwd=repo_dir, env=env, capture_output=True, text=True, timeout=90
+            [git_exe, 'push', 'origin', 'main'],
+            cwd=repo_dir, env=env, capture_output=True, text=True, timeout=120
         )
         if push_res.returncode != 0:
             err_txt = (push_res.stderr or push_res.stdout or 'Unknown git push error').strip()
