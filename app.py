@@ -24,6 +24,13 @@ app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
 app.config['TEMPLATES_AUTO_RELOAD'] = True
 DB_PATH = os.path.join(os.path.dirname(__file__), 'personal_files.db')
 
+from policies_training import policies_bp, init_policies_training_db
+app.register_blueprint(policies_bp)
+try:
+    init_policies_training_db()
+except Exception as _pt_e:
+    print("Policies/Training DB init warning:", _pt_e)
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row

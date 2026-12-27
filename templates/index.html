@@ -94,6 +94,11 @@
                 <span class="tab-title">লিভ ম্যানেজমেন্ট</span>
                 <span class="tab-pill pill-sky" id="topLeaveBadgePill">ছুটি: ০</span>
             </button>
+            <button type="button" class="top-tab-btn" id="btnTopPolicies" onclick="switchMainModule('policies')">
+                <span class="tab-icon">📜</span>
+                <span class="tab-title">পলিসি ও ট্রেনিং</span>
+                <span class="tab-pill" style="background:#f5f3ff; color:#6d28d9; border-color:#ddd6fe;">২০২৭</span>
+            </button>
         </div>
     </nav>
 
@@ -502,6 +507,11 @@
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <!-- TAB 21: COMPLIANCE POLICIES (18), TRAINING MANUALS (16), ATTENDANCE, PHOTOS & AUTO SEAL/SIGN -->
+            <div id="tab-21" class="tab-pane no-print-if-hidden">
+                <div class="card-box" id="ptHubContainer" style="padding:18px;"></div>
             </div>
 
             <!-- TAB 19: CENTRALIZED LEAVE MANAGEMENT & APPROVAL HUB -->
@@ -4521,7 +4531,8 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261227c"></script>
+    <script src="/static/js/app.js?v=20261227d"></script>
+    <script src="/static/js/policies_training.js?v=20261227a"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">

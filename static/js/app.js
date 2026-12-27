@@ -169,8 +169,10 @@ function switchTab(index) {
     const btnSalary = document.getElementById('btnTopSalary');
     const btnDaily = document.getElementById('btnTopDaily');
     const btnLeave = document.getElementById('btnTopLeave');
+    const btnPolicies = document.getElementById('btnTopPolicies');
     if (btnDashboard) btnDashboard.classList.toggle('active', index === 18);
     if (btnLeave) btnLeave.classList.toggle('active', index === 19);
+    if (btnPolicies) btnPolicies.classList.toggle('active', index === 21);
     if (btnPersonal && btnSalary && btnDaily) {
         btnPersonal.classList.toggle('active', index < 14 || index === 16 || index === 17);
         btnSalary.classList.toggle('active', index === 14);
@@ -190,6 +192,8 @@ function switchTab(index) {
         loadDashboard();
     } else if (index === 19) {
         loadLeaveManagement();
+    } else if (index === 21) {
+        if (typeof loadPoliciesTrainingHub === 'function') loadPoliciesTrainingHub();
     } else if (index === 14) {
         fetchPayrollData();
     } else if (index === 15) {
@@ -213,6 +217,8 @@ function switchTab(index) {
             mobileDocName.textContent = 'মাস্টার ড্যাশবোর্ড';
         } else if (index === 19) {
             mobileDocName.textContent = 'লিভ ম্যানেজমেন্ট ও ছুটি রেজিস্টার';
+        } else if (index === 21) {
+            mobileDocName.textContent = 'কমপ্লায়েন্স পলিসি ও ট্রেনিং ম্যানুয়াল (২০২৭)';
         } else if (index === 14) {
             mobileDocName.textContent = 'মাসিক স্যালারি ও অ্যাটেন্ডেন্স শিট';
         } else if (index === 15) {
@@ -261,6 +267,8 @@ function switchMainModule(moduleName) {
         switchTab(18);
     } else if (moduleName === 'leave') {
         switchTab(19);
+    } else if (moduleName === 'policies') {
+        switchTab(21);
     } else if (moduleName === 'personal') {
         // If coming from dashboard, salary, daily or leave, restore master entry or last active personal tab
         let target = (currentTabIndex < 14 || currentTabIndex === 16 || currentTabIndex === 17) ? currentTabIndex : 0;
