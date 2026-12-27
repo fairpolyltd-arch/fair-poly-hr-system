@@ -337,7 +337,10 @@ const GAZETTE_GRADES_2026 = {
     'কর্মচারী-১': { gross: 26300, basic: 15380, houseRent: 7690, medical: 1000, food: 1500, conveyance: 730, title_bn: 'স্টোর কিপার / উচ্চমান সহকারী', title_en: 'Store Keeper / Senior Assistant' }
 };
 
-function isGazette2026JoinDate(joinEnArg, joinBnArg) {
+function isGazette2026JoinDate(joinEnArg, joinBnArg, gazetteYearArg) {
+    // If employee profile has already been migrated to 2026 Gazette (e.g., Jan 2027 increment applied)
+    const gy = (gazetteYearArg !== undefined) ? String(gazetteYearArg || '') : ((joinEnArg === undefined && currentEmployee && currentEmployee.gazette_year) ? String(currentEmployee.gazette_year) : '');
+    if (gy === '2026') return true;
     const rawEn = (joinEnArg !== undefined) ? joinEnArg : (document.getElementById('joining_date_en')?.value || '');
     const rawBn = (joinBnArg !== undefined) ? joinBnArg : (document.getElementById('joining_date_bn')?.value || '');
     const bnMap = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
@@ -2415,6 +2418,9 @@ async function saveEmployeeData() {
     data['nominee_photo'] = nomineePhotoData;
     data['appraisal_scores'] = JSON.stringify(currentAppraisalData);
     data['leave_records'] = JSON.stringify(currentLeaveRecords);
+    data['gazette_year'] = (currentEmployee && currentEmployee.gazette_year)
+        ? String(currentEmployee.gazette_year)
+        : (isGazette2026JoinDate(data.joining_date_en, data.joining_date_bn) ? '2026' : '');
 
     try {
         let url = '/api/employees';
@@ -2698,24 +2704,37 @@ let currentPayrollRecords = [];
 let displayedPayrollRecords = [];
 let currentPayrollSubTab = 'salary';
 let currentLiveMtdData = null;
+let currentJan2027PlanData = null;
 
 function switchPayrollSubTab(tabName) {
-    currentPayrollSubTab = (tabName === 'ot' || tabName === 'summary' || tabName === 'live_mtd') ? tabName : 'salary';
+    currentPayrollSubTab = (tabName === 'ot' || tabName === 'summary' || tabName === 'live_mtd' || tabName === 'jan2027_inc') ? tabName : 'salary';
     const salArea = document.getElementById('salarySheetPrintArea');
     const otArea = document.getElementById('otSheetPrintArea');
     const sumArea = document.getElementById('summarySheetPrintArea');
     const mtdArea = document.getElementById('liveMtdPrintArea');
+    const j27Area = document.getElementById('jan2027IncArea');
 
     const btnSal = document.getElementById('btnPaySubSalary');
     const btnOt = document.getElementById('btnPaySubOT');
     const btnSum = document.getElementById('btnPaySubSummary');
     const btnMtd = document.getElementById('btnPaySubLiveMtd');
+    const btnJ27 = document.getElementById('btnPaySubJan2027');
 
-    const resetBtn = (btn, isTeal) => {
+    const resetBtn = (btn, theme) => {
         if (!btn) return;
-        btn.style.setProperty('background', isTeal ? '#f0fdfa' : '#f1f5f9', 'important');
-        btn.style.setProperty('color', isTeal ? '#0f766e' : '#1e293b', 'important');
-        btn.style.setProperty('border', isTeal ? '1.5px solid #14b8a6' : '1px solid #cbd5e1', 'important');
+        if (theme === 'teal') {
+            btn.style.setProperty('background', '#f0fdfa', 'important');
+            btn.style.setProperty('color', '#0f766e', 'important');
+            btn.style.setProperty('border', '1.5px solid #14b8a6', 'important');
+        } else if (theme === 'amber') {
+            btn.style.setProperty('background', '#fef3c7', 'important');
+            btn.style.setProperty('color', '#92400e', 'important');
+            btn.style.setProperty('border', '1.5px solid #f59e0b', 'important');
+        } else {
+            btn.style.setProperty('background', '#f1f5f9', 'important');
+            btn.style.setProperty('color', '#1e293b', 'important');
+            btn.style.setProperty('border', '1px solid #cbd5e1', 'important');
+        }
     };
     const activeBtn = (btn, bg) => {
         if (!btn) return;
@@ -2728,24 +2747,29 @@ function switchPayrollSubTab(tabName) {
     if (otArea) otArea.style.display = (currentPayrollSubTab === 'ot') ? 'block' : 'none';
     if (sumArea) sumArea.style.display = (currentPayrollSubTab === 'summary') ? 'block' : 'none';
     if (mtdArea) mtdArea.style.display = (currentPayrollSubTab === 'live_mtd') ? 'block' : 'none';
+    if (j27Area) j27Area.style.display = (currentPayrollSubTab === 'jan2027_inc') ? 'block' : 'none';
 
-    // Hide duplicate saved-sheet summary/filter bars when viewing Live MTD (keep upload config card visible!)
-    const isMtd = (currentPayrollSubTab === 'live_mtd');
+    // Hide duplicate saved-sheet summary/filter bars when viewing Live MTD or Jan 2027 Increment Planner
+    const hideLegacyBars = (currentPayrollSubTab === 'live_mtd' || currentPayrollSubTab === 'jan2027_inc');
     const sumGrid = document.querySelector('#tab-14 .payroll-summary-grid');
     const fltBar = document.querySelector('#tab-14 .payroll-filter-bar');
-    if (sumGrid) sumGrid.style.display = isMtd ? 'none' : 'grid';
-    if (fltBar) fltBar.style.display = isMtd ? 'none' : 'flex';
+    if (sumGrid) sumGrid.style.display = hideLegacyBars ? 'none' : 'grid';
+    if (fltBar) fltBar.style.display = hideLegacyBars ? 'none' : 'flex';
 
-    resetBtn(btnSal, false);
-    resetBtn(btnOt, false);
-    resetBtn(btnSum, false);
-    resetBtn(btnMtd, true);
+    resetBtn(btnSal, 'slate');
+    resetBtn(btnOt, 'slate');
+    resetBtn(btnSum, 'slate');
+    resetBtn(btnMtd, 'teal');
+    resetBtn(btnJ27, 'amber');
 
     if (currentPayrollSubTab === 'ot') activeBtn(btnOt, '#d97706');
     else if (currentPayrollSubTab === 'summary') activeBtn(btnSum, '#059669');
     else if (currentPayrollSubTab === 'live_mtd') {
         activeBtn(btnMtd, '#0f766e');
         loadLiveMtdSalary();
+    } else if (currentPayrollSubTab === 'jan2027_inc') {
+        activeBtn(btnJ27, '#b45309');
+        loadJan2027IncrementPlan();
     } else activeBtn(btnSal, '#1d4ed8');
 }
 
@@ -8892,4 +8916,544 @@ function executePaySlipPrint() {
             alert('প্রিন্ট ডায়ালগ খোলা যায়নি।');
         }
     }, 180);
+}
+
+// =====================================================================
+// JANUARY 2027 GAZETTE 2026 INCREMENT & SALARY ADJUSTMENT PLANNER
+// =====================================================================
+
+function _j27Fmt(n) {
+    const num = Math.round(Number(n) || 0);
+    return num.toLocaleString('en-US');
+}
+
+function _j27Esc(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+async function loadJan2027IncrementPlan() {
+    const tbody = document.getElementById('j27WorkerTableBody');
+    if (tbody && !currentJan2027PlanData) {
+        tbody.innerHTML = '<tr><td colspan="12" style="padding:24px; color:#b45309; border:1px solid #cbd5e1; font-weight:600;">⏳ জানুয়ারী ২০২৭ গেজেট ইনক্রিমেন্ট হিসাব করা হচ্ছে...</td></tr>';
+    }
+    try {
+        const res = await fetch('/api/gazette-2027-increment');
+        const data = await res.json();
+        if (!data.success) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="12" style="padding:20px; color:#dc2626; border:1px solid #cbd5e1;">ডাটা লোড ব্যর্থ হয়েছে।</td></tr>`;
+            return;
+        }
+        currentJan2027PlanData = data;
+        renderJan2027IncrementUI();
+    } catch (e) {
+        console.error('Jan 2027 increment load error:', e);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="12" style="padding:20px; color:#dc2626; border:1px solid #cbd5e1;">সার্ভার সংযোগে সমস্যা হয়েছে।</td></tr>`;
+    }
+}
+
+function _getFilteredJan2027Rows() {
+    if (!currentJan2027PlanData || !currentJan2027PlanData.rows) return [];
+    const q = (document.getElementById('j27SearchInput')?.value || '').trim().toLowerCase();
+    const sec = (document.getElementById('j27SectionFilter')?.value || '').trim().toLowerCase();
+    const elig = (document.getElementById('j27EligFilter')?.value || 'all');
+    return currentJan2027PlanData.rows.filter(r => {
+        if (sec && String(r.section_en || '').trim().toLowerCase() !== sec) return false;
+        if (elig === 'elig5' && !r.eligible_5pct) return false;
+        if (elig === 'under1' && r.eligible_5pct) return false;
+        if (elig === 'custom' && !r.is_custom && !r.is_grade_overridden) return false;
+        if (q) {
+            const hay = `${r.emp_id_en} ${r.name_en} ${r.name_bn} ${r.designation_en} ${r.designation_bn} ${r.section_en} ${r.mapped_grade}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+}
+
+function renderJan2027IncrementUI() {
+    const data = currentJan2027PlanData;
+    if (!data) return;
+    const sm = data.summary || {};
+
+    // Status Banner & Apply button state
+    const banner = document.getElementById('jan2027StatusBanner');
+    const applyBtn = document.getElementById('btnApplyJan2027');
+    if (banner) {
+        if (data.is_applied) {
+            banner.style.background = 'rgba(16,185,129,0.22)';
+            banner.style.borderColor = 'rgba(52,211,153,0.65)';
+            banner.style.color = '#d1fae5';
+            banner.innerHTML = `✅ <strong>প্রোফাইলে কার্যকর হয়েছে!</strong><br>তারিখ: ${_j27Esc(data.applied_at)} | সকল কর্মীর ফাইল ২০২৬ গেজেট অনুযায়ী আপডেটেড।`;
+        } else {
+            banner.style.background = 'rgba(254,243,199,0.16)';
+            banner.style.borderColor = 'rgba(251,191,36,0.55)';
+            banner.style.color = '#fde68a';
+            banner.innerHTML = `🛡️ <strong>প্রিভিউ ও পরিকল্পনা মোড:</strong> ডিসেম্বর ২০২৬ এর বর্তমান বেতন ও পে-স্লিপ অপরিবর্তিত রয়েছে। যাচাইয়ের পর ১লা জানুঃ ২০২৭ হতে কার্যকর করুন।`;
+        }
+    }
+    if (applyBtn) {
+        applyBtn.textContent = data.is_applied ? '🔄 পুনরায় প্রোফাইলে সিঙ্ক করুন' : '✅ ১লা জানুঃ ২০২৭ প্রোফাইলে কার্যকর করুন';
+        applyBtn.style.background = data.is_applied ? '#059669' : '#b45309';
+    }
+
+    // KPIs
+    const elCount = document.getElementById('j27KpiCount');
+    const elCountSub = document.getElementById('j27KpiCountSub');
+    if (elCount) elCount.textContent = `${toBnNum(sm.total_employees || 0)} জন`;
+    if (elCountSub) elCountSub.textContent = `১+ বছর (৫%): ${toBnNum(sm.eligible_5pct_count || 0)} | <১ বছর: ${toBnNum(sm.under_1yr_count || 0)}`;
+
+    const elCur = document.getElementById('j27KpiCurTotal');
+    if (elCur) elCur.textContent = `৳ ${_j27Fmt(sm.current_total_gross)}`;
+
+    const elNew = document.getElementById('j27KpiNewTotal');
+    if (elNew) elNew.textContent = `৳ ${_j27Fmt(sm.new_total_gross)}`;
+
+    const elInc = document.getElementById('j27KpiIncTotal');
+    const elIncSub = document.getElementById('j27KpiIncSub');
+    if (elInc) elInc.textContent = `+৳ ${_j27Fmt(sm.total_increase)}`;
+    if (elIncSub) elIncSub.textContent = `গড় বৃদ্ধি: +${sm.total_increase_pct || 0}% (কাস্টম এডিট: ${toBnNum(sm.custom_override_count || 0)} জন)`;
+
+    const elExcl = document.getElementById('j27KpiExcluded');
+    if (elExcl) elExcl.textContent = `${toBnNum(data.excluded_dec2026_count || 0)} জন`;
+
+    // Populate Section filter once/preserve selection
+    const secSel = document.getElementById('j27SectionFilter');
+    if (secSel) {
+        const prev = secSel.value;
+        secSel.innerHTML = '<option value="">সকল সেকশন (All)</option>';
+        (data.sections || []).forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.section;
+            opt.textContent = `${s.section} (${s.count} জন)`;
+            secSel.appendChild(opt);
+        });
+        if (prev) secSel.value = prev;
+    }
+
+    // Section Summary Table
+    const secBody = document.getElementById('j27SectionTableBody');
+    if (secBody) {
+        let sHtml = '';
+        (data.sections || []).forEach(s => {
+            sHtml += `<tr>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:left; font-weight:700; color:#0f172a;">${_j27Esc(s.section)}</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 6px;">${toBnNum(s.count)} জন</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 6px; color:#047857; font-weight:600;">${toBnNum(s.eligible_5pct)} জন</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right;">৳ ${_j27Fmt(s.current_gross)}</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; font-weight:700; color:#0f172a;">৳ ${_j27Fmt(s.new_gross)}</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; font-weight:700; background:#ecfdf5; color:#065f46;">+৳ ${_j27Fmt(s.increase)}</td>
+                <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:right; color:#b45309; font-weight:700;">+${s.increase_pct}%</td>
+            </tr>`;
+        });
+        sHtml += `<tr style="background:#e2e8f0; font-weight:800;">
+            <td style="border:1px solid #94a3b8; padding:7px 8px; text-align:left;">সর্বমোট (Grand Total)</td>
+            <td style="border:1px solid #94a3b8; padding:7px 6px;">${toBnNum(sm.total_employees)} জন</td>
+            <td style="border:1px solid #94a3b8; padding:7px 6px; color:#065f46;">${toBnNum(sm.eligible_5pct_count)} জন</td>
+            <td style="border:1px solid #94a3b8; padding:7px 8px; text-align:right;">৳ ${_j27Fmt(sm.current_total_gross)}</td>
+            <td style="border:1px solid #94a3b8; padding:7px 8px; text-align:right;">৳ ${_j27Fmt(sm.new_total_gross)}</td>
+            <td style="border:1px solid #94a3b8; padding:7px 8px; text-align:right; background:#bbf7d0; color:#14532d;">+৳ ${_j27Fmt(sm.total_increase)}</td>
+            <td style="border:1px solid #94a3b8; padding:7px 8px; text-align:right; color:#92400e;">+${sm.total_increase_pct}%</td>
+        </tr>`;
+        secBody.innerHTML = sHtml;
+    }
+
+    filterJan2027Table();
+}
+
+function filterJan2027Table() {
+    const tbody = document.getElementById('j27WorkerTableBody');
+    const tfoot = document.getElementById('j27WorkerTableFoot');
+    const countBadge = document.getElementById('j27RowCountBadge');
+    if (!tbody || !currentJan2027PlanData) return;
+
+    const rows = _getFilteredJan2027Rows();
+    const grades = currentJan2027PlanData.grades_catalog || [];
+
+    if (countBadge) {
+        countBadge.textContent = `প্রদর্শিত: ${toBnNum(rows.length)} / ${toBnNum((currentJan2027PlanData.rows || []).length)} জন`;
+    }
+
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="12" style="padding:20px; color:#64748b; border:1px solid #cbd5e1;">কোনো কর্মী পাওয়া যায়নি।</td></tr>';
+        if (tfoot) tfoot.style.display = 'none';
+        return;
+    }
+
+    let sumOld = 0, sumNew = 0, sumInc = 0, sumNewBasic = 0;
+    let html = '';
+
+    rows.forEach((r, idx) => {
+        sumOld += Number(r.old_gross || 0);
+        sumNew += Number(r.final_new_gross || 0);
+        sumInc += Number(r.increase_amount || 0);
+        sumNewBasic += Number(r.new_basic || 0);
+
+        const gradeOpts = grades.map(g =>
+            `<option value="${_j27Esc(g.code)}" ${g.code === r.mapped_grade ? 'selected' : ''}>${_j27Esc(g.code)} (${_j27Fmt(g.min_gross)}৳)</option>`
+        ).join('');
+
+        const srvBadge = r.eligible_5pct
+            ? `<span style="display:inline-block; background:#dcfce7; color:#166534; font-size:9.5px; padding:1px 5px; border-radius:4px; font-weight:700;">${r.service_years} বছর (৫%)</span>`
+            : `<span style="display:inline-block; background:#f1f5f9; color:#475569; font-size:9.5px; padding:1px 5px; border-radius:4px; font-weight:600;">${r.service_months} মাস (&lt;১ বছর)</span>`;
+
+        const basisBg = r.is_custom
+            ? 'background:#ede9fe; color:#5b21b6;'
+            : (r.basis_bn.includes('সর্বনিম্ন স্কেল') ? 'background:#dbeafe; color:#1e40af;' : 'background:#fef3c7; color:#92400e;');
+
+        const resetBtn = (r.is_custom || r.is_grade_overridden)
+            ? `<button type="button" title="অটো হিসাবে রিসেট করুন" onclick="updateJan2027Override('${_j27Esc(r.emp_id_en)}', {reset:true})" style="margin-left:3px; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; border-radius:4px; padding:2px 5px; font-size:10px; cursor:pointer;">↺</button>`
+            : '';
+
+        html += `<tr style="${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">
+            <td style="border:1px solid #cbd5e1; padding:5px 3px;">${idx + 1}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 4px; font-weight:700; color:#1e3a8a;">${_j27Esc(r.emp_id_en)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:left;">
+                <div style="font-weight:700; color:#0f172a;">${_j27Esc(r.name_en || r.name_bn)}</div>
+                <div style="font-size:10px; color:#64748b; margin-top:1px;">যোগদান: ${_j27Esc(r.joining_date_en || r.joining_date_bn || '—')} ${srvBadge}</div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:left;">
+                <div style="font-weight:600; color:#334155;">${_j27Esc(r.section_en)}</div>
+                <div style="font-size:10px; color:#64748b;">${_j27Esc(r.designation_en)}</div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right;">
+                <div style="font-weight:700; color:#334155;">৳ ${_j27Fmt(r.old_gross)}</div>
+                <div style="font-size:9.5px; color:#64748b;">গ্রেড: ${_j27Esc(r.old_grade || '—')}</div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right; color:#475569;">
+                ${r.eligible_5pct ? `<div>৳ ${_j27Fmt(r.pre_inc_gross)}</div><div style="font-size:9px; color:#059669;">+২,০০০ = ${_j27Fmt(r.rule_plus2000_gross)}</div>` : `<div style="color:#94a3b8;">প্রযোজ্য নয়</div><div style="font-size:9px; color:#64748b;">+২,০০০ = ${_j27Fmt(r.rule_plus2000_gross)}</div>`}
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:4px 4px;">
+                <select onchange="updateJan2027Override('${_j27Esc(r.emp_id_en)}', {mapped_grade: this.value})" style="width:100%; max-width:142px; padding:3px 4px; font-size:10.5px; border:1px solid ${r.is_grade_overridden ? '#7c3aed' : '#cbd5e1'}; border-radius:4px; background:${r.is_grade_overridden ? '#f5f3ff' : 'white'}; font-weight:600;">
+                    ${gradeOpts}
+                </select>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:4px 4px; background:#ecfdf5;">
+                <div style="display:flex; align-items:center; justify-content:center;">
+                    <input type="number" step="1" min="0" value="${r.final_new_gross}" onchange="updateJan2027Override('${_j27Esc(r.emp_id_en)}', {custom_gross: this.value})" style="width:76px; text-align:right; padding:3px 5px; font-size:11.5px; font-weight:800; color:#065f46; border:1px solid ${r.is_custom ? '#7c3aed' : '#6ee7b7'}; border-radius:4px; background:${r.is_custom ? '#f5f3ff' : '#ffffff'};">
+                    ${resetBtn}
+                </div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:5px 5px; font-size:10px; text-align:left; color:#334155; white-space:nowrap;">
+                <div>মূল: <strong>${_j27Fmt(r.new_basic)}</strong> | ভাড়া: ${_j27Fmt(r.new_hr)}</div>
+                <div style="color:#64748b;">ভাতা: ৩,২৩০ | ওটি: ${r.new_ot_rate > 0 ? r.new_ot_rate + '৳' : 'N/A'}</div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:5px 5px; text-align:right; background:#fffbeb;">
+                <div style="font-weight:800; color:#b45309;">+৳ ${_j27Fmt(r.increase_amount)}</div>
+                <div style="font-size:10px; color:#92400e; font-weight:700;">+${r.increase_pct}%</div>
+            </td>
+            <td style="border:1px solid #cbd5e1; padding:4px 4px;">
+                <span style="display:inline-block; ${basisBg} font-size:9.5px; padding:2px 6px; border-radius:4px; font-weight:700; line-height:1.3;">${_j27Esc(r.basis_bn)}</span>
+            </td>
+            <td class="no-print" style="border:1px solid #cbd5e1; padding:4px 4px;">
+                <button type="button" onclick="printJan2027IncrementLetters('${_j27Esc(r.emp_id_en)}')" style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; border-radius:4px; padding:3px 7px; font-size:10.5px; font-weight:700; cursor:pointer;" title="জানুয়ারী ২০২৭ ফরম-০৬ ইনক্রিমেন্ট চিঠি প্রিন্ট">📄 চিঠি</button>
+            </td>
+        </tr>`;
+    });
+
+    tbody.innerHTML = html;
+
+    if (tfoot) {
+        const filtPct = sumOld > 0 ? ((sumInc / sumOld) * 100).toFixed(2) : '0.00';
+        tfoot.style.display = 'table-footer-group';
+        tfoot.innerHTML = `<tr>
+            <td colspan="4" style="border:1px solid #64748b; padding:7px 8px; text-align:right;">ফিল্টারকৃত মোট (${toBnNum(rows.length)} জন):</td>
+            <td style="border:1px solid #64748b; padding:7px 5px; text-align:right;">৳ ${_j27Fmt(sumOld)}</td>
+            <td colspan="2" style="border:1px solid #64748b; padding:7px 5px; font-size:10px; color:#475569;">নতুন মোট মূল বেতন: ৳ ${_j27Fmt(sumNewBasic)}</td>
+            <td style="border:1px solid #64748b; padding:7px 5px; text-align:right; background:#bbf7d0; color:#14532d; font-size:12px;">৳ ${_j27Fmt(sumNew)}</td>
+            <td style="border:1px solid #64748b;"></td>
+            <td style="border:1px solid #64748b; padding:7px 5px; text-align:right; background:#fde68a; color:#92400e;">+৳ ${_j27Fmt(sumInc)} (+${filtPct}%)</td>
+            <td colspan="2" style="border:1px solid #64748b;"></td>
+        </tr>`;
+    }
+}
+
+async function updateJan2027Override(empIdEn, patchObj) {
+    try {
+        const res = await fetch('/api/gazette-2027-increment/override', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ emp_id_en: empIdEn }, patchObj))
+        });
+        const data = await res.json();
+        if (data.success) {
+            currentJan2027PlanData = data;
+            renderJan2027IncrementUI();
+        } else {
+            alert(data.message || 'আপডেট করা যায়নি।');
+        }
+    } catch (e) {
+        console.error('Override error:', e);
+        alert('সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে।');
+    }
+}
+
+function downloadJan2027Excel() {
+    window.location.href = '/api/gazette-2027-increment/export-excel';
+}
+
+async function applyJan2027IncrementToProfiles() {
+    if (!currentJan2027PlanData || !currentJan2027PlanData.summary) {
+        alert('আগে জানুয়ারী ২০২৭ ইনক্রিমেন্ট ডাটা লোড হতে দিন।');
+        return;
+    }
+    const sm = currentJan2027PlanData.summary;
+    const msg = `⚠️ নিশ্চিত করুন — জানুয়ারী ২০২৭ (গেজেট ২০২৬) মূল প্রোফাইলে কার্যকর করবেন?\n\n` +
+        `• মোট ${sm.total_employees} জন প্রি-ডিসেম্বর ২০২৬ কর্মীর গ্রেড ও গ্রস বেতন আপডেট হবে।\n` +
+        `• বর্তমান মোট বেতন: ৳ ${_j27Fmt(sm.current_total_gross)}\n` +
+        `• নতুন মোট বেতন (জানুঃ ২০২৭): ৳ ${_j27Fmt(sm.new_total_gross)} (+৳ ${_j27Fmt(sm.total_increase)} / +${sm.total_increase_pct}%)\n` +
+        `• নিরাপত্তা: পরিবর্তনের আগে স্বয়ংক্রিয়ভাবে ডাটাবেজের পূর্ণ ব্যাকআপ সংরক্ষিত হবে।\n\n` +
+        `মনে রাখবেন: ডিসেম্বর ২০২৬ এর বেতন শিট তৈরি হয়ে থাকলে তবেই এটি ১লা জানুয়ারী ২০২৭ থেকে কার্যকর করুন।\nআপনি কি নিশ্চিতভাবে কার্যকর করতে চান?`;
+    if (!confirm(msg)) return;
+
+    try {
+        const res = await fetch('/api/gazette-2027-increment/apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm: true })
+        });
+        const data = await res.json();
+        if (data.success) {
+            currentJan2027PlanData = data;
+            renderJan2027IncrementUI();
+            if (typeof fetchEmployees === 'function') await fetchEmployees();
+            alert(data.message + (data.backup_path ? `\n\n🛡️ অটো-ব্যাকআপ সেভ হয়েছে:\n${data.backup_path}` : ''));
+        } else {
+            alert('ব্যর্থ হয়েছে: ' + (data.message || 'Unknown error'));
+        }
+    } catch (e) {
+        console.error('Apply Jan 2027 error:', e);
+        alert('সার্ভার যোগাযোগে সমস্যা হয়েছে।');
+    }
+}
+
+function printJan2027ProposalSheet() {
+    if (!currentJan2027PlanData) return;
+    const rows = _getFilteredJan2027Rows();
+    const sm = currentJan2027PlanData.summary || {};
+    const secs = currentJan2027PlanData.sections || [];
+    const secFilterVal = (document.getElementById('j27SectionFilter')?.value || '').trim();
+
+    let secHtml = secs.map((s, i) => `
+        <tr>
+            <td>${i + 1}</td>
+            <td style="text-align:left; font-weight:700;">${_j27Esc(s.section)}</td>
+            <td>${s.count}</td>
+            <td>${s.eligible_5pct}</td>
+            <td style="text-align:right;">${_j27Fmt(s.current_gross)}</td>
+            <td style="text-align:right; font-weight:700;">${_j27Fmt(s.new_gross)}</td>
+            <td style="text-align:right; font-weight:700; color:#065f46;">+${_j27Fmt(s.increase)}</td>
+            <td style="text-align:right;">+${s.increase_pct}%</td>
+        </tr>`).join('');
+
+    let sumOld = 0, sumNew = 0, sumInc = 0, sumBasic = 0;
+    let empHtml = rows.map((r, i) => {
+        sumOld += Number(r.old_gross || 0);
+        sumNew += Number(r.final_new_gross || 0);
+        sumInc += Number(r.increase_amount || 0);
+        sumBasic += Number(r.new_basic || 0);
+        return `<tr>
+            <td>${i + 1}</td>
+            <td style="font-weight:700;">${_j27Esc(r.emp_id_en)}</td>
+            <td style="text-align:left;"><strong>${_j27Esc(r.name_en || r.name_bn)}</strong></td>
+            <td style="text-align:left;">${_j27Esc(r.section_en)}</td>
+            <td style="text-align:left;">${_j27Esc(r.designation_en)}</td>
+            <td>${_j27Esc(r.joining_date_en || '—')}</td>
+            <td>${r.eligible_5pct ? 'Yes' : 'No'}</td>
+            <td style="text-align:right;">${_j27Fmt(r.old_gross)}</td>
+            <td>${_j27Esc(r.mapped_grade)}</td>
+            <td style="text-align:right;">${_j27Fmt(r.new_basic)}</td>
+            <td style="text-align:right;">${_j27Fmt(r.new_hr)}</td>
+            <td style="text-align:right;">3,230</td>
+            <td style="text-align:right; font-weight:700; background:#ecfdf5;">${_j27Fmt(r.final_new_gross)}</td>
+            <td style="text-align:right; font-weight:700; color:#92400e;">+${_j27Fmt(r.increase_amount)}</td>
+            <td style="text-align:right;">+${r.increase_pct}%</td>
+            <td style="text-align:right;">${r.new_ot_rate > 0 ? r.new_ot_rate.toFixed(2) : '—'}</td>
+        </tr>`;
+    }).join('');
+
+    const filtPct = sumOld > 0 ? ((sumInc / sumOld) * 100).toFixed(2) : '0.00';
+    const html = `<!DOCTYPE html><html lang="bn"><head><meta charset="UTF-8"><title>Jan 2027 Gazette Increment Proposal</title>
+    <style>
+        @page { size: A4 landscape; margin: 9mm 8mm; }
+        body { font-family: 'Segoe UI', 'Hind Siliguri', Arial, sans-serif; color:#0f172a; margin:0; font-size:9.5px; }
+        h2, h3, p { margin:0; }
+        .hdr { text-align:center; border-bottom:2px solid #0f172a; padding-bottom:6px; margin-bottom:8px; }
+        .hdr h2 { font-size:15px; letter-spacing:0.4px; }
+        .hdr h3 { font-size:11.5px; color:#0f766e; margin-top:2px; }
+        .hdr p { font-size:9px; color:#475569; margin-top:2px; }
+        table { width:100%; border-collapse:collapse; margin-bottom:10px; }
+        th, td { border:1px solid #94a3b8; padding:3.5px 4px; text-align:center; }
+        th { background:#1e293b; color:#fff; font-size:9px; }
+        tr:nth-child(even) td { background:#f8fafc; }
+        .tot td { background:#dcfce7 !important; font-weight:800; border-top:1.5px solid #0f172a; }
+        .sigs { display:flex; justify-content:space-between; margin-top:26px; page-break-inside:avoid; font-size:10px; text-align:center; }
+        .sigs div { width:160px; border-top:1px solid #0f172a; padding-top:4px; font-weight:600; }
+    </style></head><body>
+    <div class="hdr">
+        <h2>${_j27Esc(factorySettings.name_en || 'FAIR POLY LTD.')} (${_j27Esc(factorySettings.name_bn || 'ফেয়ার পলি লিঃ')})</h2>
+        <h3>JANUARY 2027 SALARY INCREMENT & BANGLADESH GAZETTE 2026 ADJUSTMENT PROPOSAL${secFilterVal ? ' — ' + _j27Esc(secFilterVal).toUpperCase() : ''}</h3>
+        <p>${_j27Esc(factorySettings.address_bn || '')} | Effective Date: 01 January 2027 | Bangladesh Gazette (Dec 12, 2026) — Clauses 4 & 13 | Allowances: Med 1,000 + TA 730 + Food 1,500 = 3,230 Tk</p>
+    </div>
+    ${!secFilterVal ? `<h4 style="margin:4px 0;">1. Section-wise Monthly Budget Summary</h4>
+    <table><thead><tr><th>SL</th><th>Section</th><th>Emp</th><th>>=1Yr (5%)</th><th>Current Gross (Dec 26)</th><th>New Gross (Jan 27)</th><th>Monthly Increase</th><th>Inc %</th></tr></thead>
+    <tbody>${secHtml}
+    <tr class="tot"><td colspan="2" style="text-align:right;">GRAND TOTAL</td><td>${sm.total_employees}</td><td>${sm.eligible_5pct_count}</td><td style="text-align:right;">${_j27Fmt(sm.current_total_gross)}</td><td style="text-align:right;">${_j27Fmt(sm.new_total_gross)}</td><td style="text-align:right;">+${_j27Fmt(sm.total_increase)}</td><td style="text-align:right;">+${sm.total_increase_pct}%</td></tr>
+    </tbody></table>` : ''}
+    <h4 style="margin:6px 0 4px 0;">${!secFilterVal ? '2. ' : ''}Employee-wise January 2027 Increment & Gazette 2026 Breakdown (${rows.length} Employees)</h4>
+    <table><thead><tr>
+        <th>SL</th><th>Card</th><th>Employee Name</th><th>Section</th><th>Designation</th><th>Joining</th><th>5%</th>
+        <th>Dec 26 Gross</th><th>2026 Grade</th><th>New Basic</th><th>New H/R</th><th>Allow</th><th>Jan 27 Gross</th><th>Inc (+Tk)</th><th>Inc %</th><th>OT Rate</th>
+    </tr></thead><tbody>${empHtml}
+    <tr class="tot"><td colspan="7" style="text-align:right;">TOTAL (${rows.length} Employees)</td><td style="text-align:right;">${_j27Fmt(sumOld)}</td><td>—</td><td style="text-align:right;">${_j27Fmt(sumBasic)}</td><td colspan="2"></td><td style="text-align:right;">${_j27Fmt(sumNew)}</td><td style="text-align:right;">+${_j27Fmt(sumInc)}</td><td style="text-align:right;">+${filtPct}%</td><td></td></tr>
+    </tbody></table>
+    <div class="sigs">
+        <div>Prepared By (HR)</div>
+        <div>Checked By (HR Manager)</div>
+        <div>Accounts Manager</div>
+        <div>Approved By (Managing Director)</div>
+    </div></body></html>`;
+
+    let iframe = document.getElementById('jan2027PrintFrame');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'jan2027PrintFrame';
+        iframe.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
+        document.body.appendChild(iframe);
+    }
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => { iframe.contentWindow.focus(); iframe.contentWindow.print(); }, 200);
+}
+
+function printJan2027IncrementLetters(singleCard) {
+    if (!currentJan2027PlanData || !currentJan2027PlanData.rows) return;
+    let list = [];
+    if (singleCard) {
+        const found = currentJan2027PlanData.rows.find(r => String(r.emp_id_en) === String(singleCard));
+        if (found) list = [found];
+    } else {
+        list = _getFilteredJan2027Rows();
+    }
+    if (!list.length) {
+        alert('প্রিন্ট করার মতো কোনো কর্মী পাওয়া যায়নি।');
+        return;
+    }
+
+    const logoSrc = factorySettings.logo_data || '/static/img/default_logo.png';
+    const facBn = _j27Esc(factorySettings.name_bn || 'ফেয়ার পলি লিঃ');
+    const facEn = _j27Esc(factorySettings.name_en || 'FAIR POLY LTD.');
+    const facAddr = _j27Esc(factorySettings.address_bn || 'কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।');
+    const todayBn = getTodayBn();
+
+    const pagesHtml = list.map((r, idx) => `
+        <div class="inc-letter-page" style="${idx < list.length - 1 ? 'page-break-after:always;' : ''}">
+            <div class="hdr">
+                <img src="${logoSrc}" alt="Logo" onerror="this.style.display='none'">
+                <div>
+                    <h2>${facBn}</h2>
+                    <h4>${facEn}</h4>
+                    <p>${facAddr}</p>
+                </div>
+            </div>
+            <div class="title">বাৎসরিক বেতন বৃদ্ধি ও বাংলাদেশ গেজেট ২০২৬ মজুরি সমন্বয় পত্র</div>
+            <div class="meta-row">
+                <div>
+                    <p><strong>নামঃ</strong> ${_j27Esc(r.name_bn || r.name_en)} (${_j27Esc(r.name_en)})</p>
+                    <p><strong>আই ডি নংঃ</strong> ${toBnNum(r.emp_id_en)} (${_j27Esc(r.emp_id_en)})</p>
+                    <p><strong>পদবীঃ</strong> ${_j27Esc(r.designation_bn || r.designation_en)}</p>
+                    <p><strong>সেকশনঃ</strong> ${_j27Esc(r.section_bn || r.section_en)}</p>
+                </div>
+                <div style="text-align:right;">
+                    <p><strong>ইস্যু তারিখঃ</strong> ${todayBn}</p>
+                    <p><strong>যোগদানের তারিখঃ</strong> ${_j27Esc(r.joining_date_bn || toBnNum(r.joining_date_en))}</p>
+                    <p><strong>নতুন গ্রেড (গেজেট ২০২৬):</strong> ${_j27Esc(r.mapped_grade)}</p>
+                    <p><strong>কার্যকর তারিখঃ</strong> ০১ জানুয়ারী, ২০২৭</p>
+                </div>
+            </div>
+            <div class="subj">বিষয়ঃ বাংলাদেশ গেজেট ২০২৬ (১২ ডিসেম্বর ২০২৬) অনুযায়ী বেতন সমন্বয় ও বাৎসরিক ইনক্রিমেন্ট প্রসঙ্গে।</div>
+            <p class="body-p">
+                জনাব,<br>
+                শুভেচ্ছা নিবেন। আপনার অবগতির জন্য জানানো যাচ্ছে যে, গণপ্রজাতন্ত্রী বাংলাদেশ সরকার কর্তৃক প্রকাশিত <strong>গার্মেন্টস শিল্পের নিম্নতম মজুরী গেজেট ২০২৬ (১২ ডিসেম্বর ২০২৬)</strong> এর বিধি ৪ ও বিধি ১৩ অনুযায়ী কর্তৃপক্ষ আপনার বেতন সমন্বয় ও বৃদ্ধি করার সিদ্ধান্ত গ্রহণ করেছে। আপনার পূর্ববর্তী ও নতুন বেতন কাঠামো নিম্নরূপ হবে, যাহা <strong>০১ জানুয়ারী, ২০২৭</strong> তারিখ হতে কার্যকর হবেঃ
+            </p>
+            <h4>১. পূর্ববর্তী বেতন কাঠামো (ডিসেম্বর ২০২৬ পর্যন্ত — গ্রেড: ${_j27Esc(r.old_grade || '—')}):</h4>
+            <table>
+                <thead><tr><th>মূল বেতন</th><th>বাড়ী ভাড়া (৫০%)</th><th>চিকিৎসা ভাতা</th><th>খাদ্য ভাতা</th><th>যাতায়াত ভাতা</th><th>সর্বমোট বেতন</th></tr></thead>
+                <tbody><tr>
+                    <td>${toBnNum(_j27Fmt(r.old_basic))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.old_hr))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.old_med))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.old_food))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.old_ta))} ৳</td>
+                    <td><strong>${toBnNum(_j27Fmt(r.old_gross))} ৳</strong></td>
+                </tr></tbody>
+            </table>
+            <h4>২. জানুয়ারী ২০২৭ হতে কার্যকর নতুন বেতন কাঠামো (বাংলাদেশ গেজেট ২০২৬ — গ্রেড: ${_j27Esc(r.mapped_grade)}):</h4>
+            <table class="new-tbl">
+                <thead><tr><th>নতুন মূল বেতন</th><th>নতুন বাড়ী ভাড়া (৫০%)</th><th>চিকিৎসা ভাতা</th><th>খাদ্য ভাতা</th><th>যাতায়াত ভাতা</th><th>নতুন সর্বমোট বেতন</th></tr></thead>
+                <tbody><tr>
+                    <td><strong>${toBnNum(_j27Fmt(r.new_basic))} ৳</strong></td>
+                    <td><strong>${toBnNum(_j27Fmt(r.new_hr))} ৳</strong></td>
+                    <td>${toBnNum(_j27Fmt(r.new_med))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.new_food))} ৳</td>
+                    <td>${toBnNum(_j27Fmt(r.new_ta))} ৳</td>
+                    <td class="grand"><strong>${toBnNum(_j27Fmt(r.final_new_gross))} ৳</strong></td>
+                </tr></tbody>
+            </table>
+            <div class="inc-pill">
+                মোট মাসিক বেতন বৃদ্ধিঃ <strong>+ ${toBnNum(_j27Fmt(r.increase_amount))} টাকা (+${toBnNum(r.increase_pct)}%)</strong> &nbsp;|&nbsp;
+                ভিত্তিঃ ${_j27Esc(r.basis_bn)} &nbsp;|&nbsp;
+                নতুন ওটি হারঃ <strong>${r.new_ot_rate > 0 ? toBnNum(r.new_ot_rate.toFixed(2)) + ' টাকা/ঘণ্টা' : 'প্রযোজ্য নয়'}</strong>
+            </div>
+            <p class="body-p">
+                আশা করি আপনি পূর্বের ন্যায় আপনার কর্মদক্ষতা, নিষ্ঠা, নিয়মানুবর্তিতা ও শৃংখলা বজায় রেখে প্রতিষ্ঠানের সার্বিক উৎপাদন ও মান উন্নয়নে সচেষ্ট ভূমিকা পালন করবেন।
+            </p>
+            <div class="sigs">
+                <div>কর্মীর স্বাক্ষর ও তারিখ</div>
+                <div>ম্যানেজার<br>(এইচ.আর এন্ড কমপ্লায়েন্স)</div>
+                <div>মহাব্যবস্থাপক / ব্যবস্থাপনা পরিচালক<br>${facBn}</div>
+            </div>
+        </div>
+    `).join('');
+
+    const html = `<!DOCTYPE html><html lang="bn"><head><meta charset="UTF-8"><title>Jan 2027 Increment Letters</title>
+    <style>
+        @page { size: A4 portrait; margin: 14mm 14mm; }
+        body { font-family: 'Hind Siliguri', 'SolaimanLipi', 'Segoe UI', Arial, sans-serif; color:#0f172a; margin:0; font-size:12.5px; line-height:1.55; }
+        .inc-letter-page { padding:4px 0; }
+        .hdr { display:flex; align-items:center; justify-content:center; gap:14px; border-bottom:2px solid #0f172a; padding-bottom:10px; margin-bottom:14px; text-align:center; }
+        .hdr img { width:52px; height:52px; object-fit:contain; }
+        .hdr h2 { margin:0; font-size:20px; }
+        .hdr h4 { margin:0; font-size:13px; color:#334155; }
+        .hdr p { margin:2px 0 0 0; font-size:11.5px; color:#475569; }
+        .title { text-align:center; font-size:15px; font-weight:800; text-decoration:underline; margin-bottom:16px; color:#0f172a; }
+        .meta-row { display:flex; justify-content:space-between; gap:16px; margin-bottom:14px; }
+        .meta-row p { margin:2px 0; }
+        .subj { background:#f1f5f9; border-left:4px solid #0f766e; padding:7px 10px; font-weight:700; margin-bottom:12px; }
+        .body-p { text-align:justify; margin:10px 0; }
+        h4 { margin:14px 0 6px 0; font-size:12.5px; color:#0f172a; }
+        table { width:100%; border-collapse:collapse; margin-bottom:10px; font-size:12px; text-align:center; }
+        th, td { border:1px solid #475569; padding:7px 5px; }
+        th { background:#e2e8f0; font-weight:700; }
+        .new-tbl th { background:#0f766e; color:#fff; }
+        .new-tbl .grand { background:#dcfce7; color:#14532d; font-size:14px; }
+        .inc-pill { background:#fffbeb; border:1px solid #f59e0b; border-radius:6px; padding:8px 12px; margin:12px 0; font-size:12px; color:#92400e; text-align:center; }
+        .sigs { display:flex; justify-content:space-between; margin-top:64px; text-align:center; font-size:11.5px; }
+        .sigs div { width:180px; border-top:1px solid #0f172a; padding-top:5px; font-weight:600; }
+    </style></head><body>${pagesHtml}</body></html>`;
+
+    let iframe = document.getElementById('jan2027LetterPrintFrame');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'jan2027LetterPrintFrame';
+        iframe.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
+        document.body.appendChild(iframe);
+    }
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => { iframe.contentWindow.focus(); iframe.contentWindow.print(); }, 220);
 }

@@ -3190,6 +3190,9 @@
                     <button type="button" class="btn btn-secondary" id="btnPaySubLiveMtd" onclick="switchPayrollSubTab('live_mtd')" style="background:#f0fdfa; color:#0f766e; font-weight:bold; padding:9px 22px; border-radius:6px; border:1.5px solid #14b8a6; cursor:pointer; font-size:13.5px;">
                         ⚡ আজ পর্যন্ত লাইভ বেতন (Month-to-Date)
                     </button>
+                    <button type="button" class="btn btn-secondary" id="btnPaySubJan2027" onclick="switchPayrollSubTab('jan2027_inc')" style="background:#fef3c7; color:#92400e; font-weight:bold; padding:9px 20px; border-radius:6px; border:1.5px solid #f59e0b; cursor:pointer; font-size:13.5px;">
+                        📈 জানুয়ারী ২০২৭ গেজেট ইনক্রিমেন্ট
+                    </button>
                 </div>
 
                 <!-- SALARY SHEET DOCUMENT FOR PRINTING & DISPLAY -->
@@ -3626,6 +3629,142 @@
                         <div>
                             <div style="border-top:1px solid #000; width:130px; margin-bottom:4px;"></div>
                             <span>Managing Director</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- JANUARY 2027 GAZETTE 2026 INCREMENT & SALARY ADJUSTMENT PLANNER -->
+                <div class="salary-sheet-paper" id="jan2027IncArea" style="display:none;">
+                    <!-- Top Header & Legal Rule Banner -->
+                    <div style="background:linear-gradient(135deg, #0f172a 0%, #1e3a5f 60%, #0f766e 100%); color:#ffffff; border-radius:10px; padding:16px 20px; margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+                            <div>
+                                <h3 style="margin:0 0 4px 0; font-size:17px; font-weight:800; color:#fef3c7;">
+                                    📈 জানুয়ারী ২০২৭ — বাংলাদেশ গেজেট ২০২৬ অনুযায়ী ইনক্রিমেন্ট ও মজুরি সমন্বয় প্ল্যানার
+                                </h3>
+                                <p style="margin:0; font-size:12px; color:#cbd5e1; line-height:1.5;">
+                                    বাংলাদেশ গেজেট (১২ ডিসেম্বর ২০২৬ — গার্মেন্টস শিল্প নিম্নতম মজুরী ২০২৬) | কার্যকর তারিখঃ <strong>০১ জানুয়ারী ২০২৭</strong><br>
+                                    বিধি-১৩ (১+ বছর পূর্ণ কর্মীদের মূল বেতনে ৫% ইনক্রিমেন্ট) + বিধি-৪ (নতুন স্কেল অথবা ন্যূনতম +২,০০০৳ সমন্বয় — যেটি বেশি) | ভাতাঃ চিকিৎসা ১,০০০ + যাতায়াত ৭৩০ + খাদ্য ১,৫০০ = ৩,২৩০৳
+                                </p>
+                            </div>
+                            <div id="jan2027StatusBanner" style="background:rgba(254,243,199,0.16); border:1px solid rgba(251,191,36,0.55); border-radius:8px; padding:8px 13px; font-size:11.5px; color:#fde68a; max-width:390px; line-height:1.45;">
+                                🛡️ <strong>প্রিভিউ ও পরিকল্পনা মোড:</strong> ডিসেম্বর ২০২৬ এর বর্তমান বেতন অপরিবর্তিত রয়েছে। যাচাই ও অনুমোদনের পর প্রোফাইলে কার্যকর করা যাবে।
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 5 Executive KPI Cards -->
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:10px; margin-bottom:14px;">
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #1d4ed8; border-radius:8px; padding:10px 12px;">
+                            <div style="font-size:11px; color:#475569; font-weight:600;">আওতাভুক্ত কর্মী (ডিসেঃ ২৬ পূর্বে)</div>
+                            <div id="j27KpiCount" style="font-size:20px; font-weight:800; color:#0f172a; margin-top:2px;">...</div>
+                            <div id="j27KpiCountSub" style="font-size:10.5px; color:#64748b; margin-top:2px;">লোড হচ্ছে...</div>
+                        </div>
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #475569; border-radius:8px; padding:10px 12px;">
+                            <div style="font-size:11px; color:#475569; font-weight:600;">বর্তমান মোট বেতন (ডিসেঃ ২০২৬)</div>
+                            <div id="j27KpiCurTotal" style="font-size:20px; font-weight:800; color:#334155; margin-top:2px;">...</div>
+                            <div id="j27KpiCurSub" style="font-size:10.5px; color:#64748b; margin-top:2px;">পুরানো গেজেট (ভাতা ২,৪৫০৳)</div>
+                        </div>
+                        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-left:4px solid #059669; border-radius:8px; padding:10px 12px;">
+                            <div style="font-size:11px; color:#065f46; font-weight:600;">নতুন মোট বেতন (জানুঃ ২০২৭)</div>
+                            <div id="j27KpiNewTotal" style="font-size:20px; font-weight:800; color:#065f46; margin-top:2px;">...</div>
+                            <div id="j27KpiNewSub" style="font-size:10.5px; color:#047857; margin-top:2px;">নতুন গেজেট ২০২৬ (ভাতা ৩,২৩০৳)</div>
+                        </div>
+                        <div style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; border-radius:8px; padding:10px 12px;">
+                            <div style="font-size:11px; color:#92400e; font-weight:600;">মোট মাসিক বৃদ্ধি (+৳ ও %)</div>
+                            <div id="j27KpiIncTotal" style="font-size:20px; font-weight:800; color:#b45309; margin-top:2px;">...</div>
+                            <div id="j27KpiIncSub" style="font-size:10.5px; color:#92400e; margin-top:2px;">গড় বৃদ্ধি হার</div>
+                        </div>
+                        <div style="background:#f0f9ff; border:1px solid #bae6fd; border-left:4px solid #0284c7; border-radius:8px; padding:10px 12px;">
+                            <div style="font-size:11px; color:#0369a1; font-weight:600;">ডিসেম্বর ২৬ নতুন নিয়োগ (বাদ)</div>
+                            <div id="j27KpiExcluded" style="font-size:20px; font-weight:800; color:#0369a1; margin-top:2px;">...</div>
+                            <div style="font-size:10.5px; color:#0284c7; margin-top:2px;">ইতিমধ্যেই ২০২৬ গেজেটে আপডেটেড</div>
+                        </div>
+                    </div>
+
+                    <!-- Action & Filter Toolbar -->
+                    <div class="no-print" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-bottom:14px;">
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1; min-width:280px;">
+                            <input type="text" id="j27SearchInput" placeholder="🔍 কার্ড নং, নাম বা পদবী খুঁজুন..." oninput="filterJan2027Table()" style="padding:7px 11px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; width:215px; background:white;">
+                            <select id="j27SectionFilter" onchange="filterJan2027Table()" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:white;">
+                                <option value="">সকল সেকশন</option>
+                            </select>
+                            <select id="j27EligFilter" onchange="filterJan2027Table()" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; background:white;">
+                                <option value="all">সকল কর্মী</option>
+                                <option value="elig5">১+ বছর পূর্ণ (৫% + সমন্বয়)</option>
+                                <option value="under1">১ বছরের কম (শুধু সমন্বয়)</option>
+                                <option value="custom">কাস্টম এডিটকৃত</option>
+                            </select>
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:7px; align-items:center;">
+                            <button type="button" onclick="downloadJan2027Excel()" style="background:#15803d; color:white; border:none; border-radius:6px; padding:7px 13px; font-size:12px; font-weight:700; cursor:pointer;">
+                                📥 এক্সেল ডাউনলোড (.xlsx)
+                            </button>
+                            <button type="button" onclick="printJan2027ProposalSheet()" style="background:#1d4ed8; color:white; border:none; border-radius:6px; padding:7px 13px; font-size:12px; font-weight:700; cursor:pointer;">
+                                🖨️ প্রস্তাবনা শিট প্রিন্ট (A4)
+                            </button>
+                            <button type="button" onclick="printJan2027IncrementLetters()" style="background:#7c3aed; color:white; border:none; border-radius:6px; padding:7px 13px; font-size:12px; font-weight:700; cursor:pointer;">
+                                📄 সকল ইনক্রিমেন্ট চিঠি (ফরম-০৬)
+                            </button>
+                            <button type="button" id="btnApplyJan2027" onclick="applyJan2027IncrementToProfiles()" style="background:#b45309; color:white; border:none; border-radius:6px; padding:7px 13px; font-size:12px; font-weight:700; cursor:pointer;">
+                                ✅ ১লা জানুঃ ২০২৭ প্রোফাইলে কার্যকর করুন
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Section-wise Budget Summary -->
+                    <div style="margin-bottom:16px;">
+                        <h4 style="margin:0 0 6px 0; font-size:13px; color:#0f172a; font-weight:700;">🏭 সেকশন-ভিত্তিক জানুয়ারী ২০২৭ বাজেট সারসংক্ষেপ (Section-wise Increment Summary)</h4>
+                        <div style="overflow-x:auto;">
+                            <table style="width:100%; border-collapse:collapse; font-size:11.5px; text-align:center;">
+                                <thead>
+                                    <tr style="background:#1e293b; color:white;">
+                                        <th style="border:1px solid #334155; padding:6px 8px; text-align:left;">সেকশন (Section)</th>
+                                        <th style="border:1px solid #334155; padding:6px 6px;">মোট কর্মী</th>
+                                        <th style="border:1px solid #334155; padding:6px 6px;">১+ বছর (৫%)</th>
+                                        <th style="border:1px solid #334155; padding:6px 8px; text-align:right;">বর্তমান মোট (ডিসেঃ ২৬)</th>
+                                        <th style="border:1px solid #334155; padding:6px 8px; text-align:right;">নতুন মোট (জানুঃ ২৭)</th>
+                                        <th style="border:1px solid #334155; padding:6px 8px; text-align:right; background:#065f46;">মাসিক বৃদ্ধি (+৳)</th>
+                                        <th style="border:1px solid #334155; padding:6px 8px; text-align:right;">বৃদ্ধির হার (%)</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="j27SectionTableBody">
+                                    <tr><td colspan="7" style="padding:14px; color:#64748b; border:1px solid #cbd5e1;">লোড হচ্ছে...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Employee-wise Interactive Jan 2027 Table -->
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                            <h4 style="margin:0; font-size:13px; color:#0f172a; font-weight:700;">👥 কর্মী-ভিত্তিক জানুয়ারী ২০২৭ ইনক্রিমেন্ট তালিকা (যেকোনো কর্মীর গ্রেড বা নতুন গ্রস সরাসরি এডিট করা যাবে)</h4>
+                            <span id="j27RowCountBadge" style="font-size:11.5px; color:#475569; font-weight:600;"></span>
+                        </div>
+                        <div style="overflow-x:auto;">
+                            <table class="salary-data-table" id="j27WorkerTable" style="width:100%; border-collapse:collapse; font-size:11px; text-align:center;">
+                                <thead>
+                                    <tr style="background:#f1f5f9; font-weight:bold; color:#0f172a;">
+                                        <th style="border:1px solid #94a3b8; padding:6px 4px;">SL</th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px;">Card</th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 7px; text-align:left; min-width:155px;">কর্মীর নাম ও যোগদান</th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 6px; text-align:left;">সেকশন ও পদবী</th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px;">বর্তমান বেতন<br><span style="font-weight:500; font-size:9.5px; color:#64748b;">(ডিসেঃ ২৬)</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 4px;">৫% পর<br><span style="font-weight:500; font-size:9.5px; color:#64748b;">(বিধি-১৩)</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px; min-width:140px;">২০২৬ গেজেট গ্রেড<br><span style="font-weight:500; font-size:9.5px; color:#0369a1;">(পরিবর্তনযোগ্য)</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px; background:#ecfdf5; color:#065f46; min-width:105px;">জানুঃ ২৭ নতুন গ্রস<br><span style="font-weight:500; font-size:9.5px;">(এডিটযোগ্য ৳)</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px;">নতুন কাঠামো<br><span style="font-weight:500; font-size:9.5px; color:#64748b;">মূল / ভাড়া / ওটি</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px; background:#fffbeb; color:#92400e;">বৃদ্ধি<br><span style="font-weight:500; font-size:9.5px;">(+৳ ও %)</span></th>
+                                        <th style="border:1px solid #94a3b8; padding:6px 5px;">ভিত্তি (Rule)</th>
+                                        <th class="no-print" style="border:1px solid #94a3b8; padding:6px 5px;">ফরম-০৬</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="j27WorkerTableBody">
+                                    <tr><td colspan="12" style="padding:24px; color:#64748b; border:1px solid #cbd5e1;">⏳ জানুয়ারী ২০২৭ গেজেট ইনক্রিমেন্ট ডাটা লোড হচ্ছে...</td></tr>
+                                </tbody>
+                                <tfoot id="j27WorkerTableFoot" style="display:none; font-weight:bold; background:#e2e8f0;">
+                                </tfoot>
+                            </table>
                         </div>
                     </div>
                 </div>

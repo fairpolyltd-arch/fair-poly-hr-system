@@ -164,7 +164,8 @@ def init_db():
         ('appraisal_scores', 'TEXT'),
         ('leave_records', 'TEXT'),
         ('rfid_card_no', 'TEXT'),
-        ('gender', "TEXT DEFAULT ''")
+        ('gender', "TEXT DEFAULT ''"),
+        ('gazette_year', "TEXT DEFAULT ''")
     ]
     for col_name, col_type in new_cols:
         if col_name not in cols:
@@ -295,6 +296,19 @@ def init_db():
             '৫', '৬', '৬৫', 'ডান হাতে কাটা দাগ', 'O+',
             5.0, 'ডিসেম্বর, ২০২৬', '2026-10-08'
         ))
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS gazette_2027_increments (
+        emp_id_en TEXT PRIMARY KEY,
+        mapped_grade TEXT DEFAULT '',
+        custom_gross REAL,
+        include_5pct INTEGER DEFAULT 1,
+        note TEXT DEFAULT '',
+        prev_gross_snapshot REAL,
+        prev_grade_snapshot TEXT DEFAULT '',
+        applied_at TEXT DEFAULT '',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS biometric_punches (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -443,7 +457,7 @@ ALL_FIELDS = [
     'leave_cl_taken', 'leave_sl_taken', 'leave_el_taken', 'leave_start_date', 'leave_end_date', 'leave_reason',
     'notice_type', 'notice_absent_date', 'notice_issue_date', 'notice_tracking_no',
     'separation_date', 'separation_reason', 'last_month_days', 'el_balance_days', 'notice_pay_days',
-    'settlement_deduction', 'appraisal_scores', 'leave_records', 'rfid_card_no'
+    'settlement_deduction', 'appraisal_scores', 'leave_records', 'rfid_card_no', 'gazette_year'
 ]
 
 def sanitize_emp_field(key, val):
@@ -4737,9 +4751,10 @@ def _calc_live_mtd_payroll(year, month, up_to_day=None, formula='bla_prorata',
         join_raw = (row['joining_date_en'] or row['joining_date_bn'] or '').strip()
         join_d = _parse_any_date(join_raw)
 
-        # Salary structure: Dec 2026+ joiners use Bangladesh Gazette 2026 (Med 1000, TA 730, Food 1500 = 3230);
-        # Pre-Dec 2026 employees remain on Gazette 2023 (Med 750, TA 450, Food 1250 = 2450).
-        is_g2026 = bool(join_d and join_d >= date(2026, 12, 1))
+        # Salary structure: Dec 2026+ joiners OR employees migrated to 2026 Gazette use Med 1000, TA 730, Food 1500 = 3230;
+        # Pre-Dec 2026 employees remain on Gazette 2023 (Med 750, TA 450, Food 1250 = 2450) until Jan 2027 Gazette is applied.
+        emp_gy = str(row['gazette_year'] or '').strip() if 'gazette_year' in row.keys() else ''
+        is_g2026 = bool((join_d and join_d >= date(2026, 12, 1)) or emp_gy == '2026')
         if is_g2026:
             medical = 1000.0
             ta = 730.0
@@ -8001,6 +8016,665 @@ def api_seed_bd_garments_holidays():
     else:
         msg = f'ℹ️ {_to_bn_digits(yr)} সালের সকল সরকারি ও গার্মেন্টস ছুটি ইতিমধ্যেই তালিকায় যুক্ত আছে।'
     return jsonify({'success': True, 'added': added, 'year': yr, 'message': msg})
+
+# =====================================================================
+# JANUARY 2027 GAZETTE 2026 INCREMENT & SALARY ADJUSTMENT ENGINE
+# (Bangladesh Gazette, Dec 12, 2026 — 'গার্মেন্টস' শিল্প নিম্নতম মজুরী ২০২৬)
+# =====================================================================
+
+GAZETTE_2026_GRADES = [
+    {'code': '১', 'label_bn': 'গ্রেড-১ (সিনিয়র অপারেটর / ডিজাইনার)', 'schedule': 'ক (শ্রমিক)', 'min_gross': 21500, 'basic': 12180, 'hr': 6090},
+    {'code': '২', 'label_bn': 'গ্রেড-২ (অপারেটর / পলিম্যান)', 'schedule': 'ক (শ্রমিক)', 'min_gross': 20000, 'basic': 11180, 'hr': 5590},
+    {'code': '৩', 'label_bn': 'গ্রেড-৩ (জুনিয়র অপারেটর)', 'schedule': 'ক (শ্রমিক)', 'min_gross': 19202, 'basic': 10648, 'hr': 5324},
+    {'code': '৪', 'label_bn': 'গ্রেড-৪ (সহকারী অপারেটর / হেলপার)', 'schedule': 'ক (শ্রমিক)', 'min_gross': 17000, 'basic': 9180, 'hr': 4590},
+    {'code': 'ট্রেনি', 'label_bn': 'ট্রেনি (শিক্ষানবিশ শ্রমিক, ৩ মাস)', 'schedule': 'ক (শ্রমিক)', 'min_gross': 13505, 'basic': 6850, 'hr': 3425},
+    {'code': 'কর্মচারী-১', 'label_bn': 'কর্মচারী-১ (স্টোর কিপার / উচ্চমান / অফিসার)', 'schedule': 'খ (কর্মচারী)', 'min_gross': 26300, 'basic': 15380, 'hr': 7690},
+    {'code': 'কর্মচারী-২', 'label_bn': 'কর্মচারী-২ (হিসাব / স্টোর সহকারী / ক্যাশিয়ার)', 'schedule': 'খ (কর্মচারী)', 'min_gross': 22010, 'basic': 12520, 'hr': 6260},
+    {'code': 'কর্মচারী-৩', 'label_bn': 'কর্মচারী-৩ (অফিস সহকারী / গার্ড / ড্রাইভার)', 'schedule': 'খ (কর্মচারী)', 'min_gross': 21005, 'basic': 11850, 'hr': 5925},
+    {'code': 'কর্মচারী-৪', 'label_bn': 'কর্মচারী-৪ (পিয়ন / কুক / ক্লিনার / জুঃ গার্ড)', 'schedule': 'খ (কর্মচারী)', 'min_gross': 17450, 'basic': 9480, 'hr': 4740},
+    {'code': 'কর্মচারী-শিক্ষানবিশ', 'label_bn': 'কর্মচারী-শিক্ষানবিশ (৬ মাস)', 'schedule': 'খ (কর্মচারী)', 'min_gross': 13610, 'basic': 6920, 'hr': 3460},
+]
+GAZETTE_2026_MAP = {g['code']: g for g in GAZETTE_2026_GRADES}
+
+
+def _ensure_gazette_2027_table(conn):
+    conn.execute('''
+    CREATE TABLE IF NOT EXISTS gazette_2027_increments (
+        emp_id_en TEXT PRIMARY KEY,
+        mapped_grade TEXT DEFAULT '',
+        custom_gross REAL,
+        include_5pct INTEGER DEFAULT 1,
+        note TEXT DEFAULT '',
+        prev_gross_snapshot REAL,
+        prev_grade_snapshot TEXT DEFAULT '',
+        applied_at TEXT DEFAULT '',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+
+
+def _smart_map_gazette_2026_grade(sec_en, desig_en, desig_bn, old_grade, old_gross, service_months):
+    """Intelligently map legacy 2018/2023 grade & designation into official 2026 Gazette Schedule-ক/খ grade."""
+    g_raw = str(old_grade or '').strip()
+    if g_raw in GAZETTE_2026_MAP and g_raw not in ('ট্রেনি',):
+        # Already a clean 2026 code — verify production trainee hasn't completed >= 6 months
+        pass
+
+    sec = str(sec_en or '').lower().strip()
+    desig = f"{desig_en or ''} {desig_bn or ''}".lower().strip()
+    is_staff_sec = any(k in sec for k in ('head office', 'office', 'home staff', 'factory staff', 'admin', 'staff'))
+
+    # 1. Staff / Office / Management (Schedule 'খ')
+    if is_staff_sec or g_raw.startswith('কর্মচারী'):
+        if g_raw in ('কর্মচারী-১', 'কর্মচারী-২', 'কর্মচারী-৩', 'কর্মচারী-৪', 'কর্মচারী-শিক্ষানবিশ'):
+            return g_raw
+        if any(k in desig for k in ('cook', 'cleaner', 'sweeper', 'peon', 'darwan', 'loader', 'junior security', 'jr. security', 'jr security', 'পিয়ন', 'ক্লিনার', 'কুক', 'বাবুর্চি')):
+            return 'কর্মচারী-৪'
+        if any(k in desig for k in ('driver', 'security', 'guard', 'time keeper', 'data entry', 'office assistant', 'jr. executive', 'junior executive', 'ড্রাইভার', 'সিকিউরিটি', 'গার্ড')):
+            if 'heavy' in desig:
+                return 'কর্মচারী-২'
+            return 'কর্মচারী-৩'
+        if any(k in desig for k in ('accounts assistant', 'store assistant', 'cashier', 'computer', 'হিসাব সহকারী', 'ক্যাশিয়ার')):
+            return 'কর্মচারী-২'
+        if any(k in desig for k in ('manager', 'executive', 'apm', 'incharge', 'in-charge', 'commercial', 'supervisor', 'store keeper', 'store', 'accountant', 'officer', 'সুপারভাইজার', 'ম্যানেজার')):
+            return 'কর্মচারী-১'
+        if old_gross >= 25000:
+            return 'কর্মচারী-১'
+        if old_gross >= 20000:
+            return 'কর্মচারী-২'
+        if old_gross >= 16000:
+            return 'কর্মচারী-৩'
+        return 'কর্মচারী-৪'
+
+    # 2. Production Workers (Schedule 'ক')
+    if any(k in desig for k in ('senior', 'sr.', 'sr ', 'designer', 'foreman', 'সিনিয়র', 'ডিজাইনার')) and 'junior' not in desig:
+        return '১'
+    if 'mechanic' in desig or 'মেকানিক' in desig:
+        return '৩' if any(k in desig for k in ('asst', 'assistant', 'jr', 'junior', 'সহকারী')) else '১'
+    if any(k in desig for k in ('junior operator', 'jr. operator', 'jr operator', 'জুনিয়র অপারেটর')):
+        return '৩'
+    if any(k in desig for k in ('trainee', 'apprentice', 'শিক্ষানবিশ', 'শিক্ষানবিস', 'ট্রেনি')):
+        # Gazette Rule: Apprentice period is max 3 months (allow up to 6m grace if still on trainee gross <= 9875)
+        if service_months < 6.0 and old_gross <= 9875:
+            return 'ট্রেনি'
+        return '৪'
+    if any(k in desig for k in ('helper', 'assistant operator', 'asst. operator', 'হেলপার', 'সহকারী')):
+        if service_months < 4.0 and old_gross <= 9875:
+            return 'ট্রেনি'
+        return '৪'
+    if any(k in desig for k in ('operator', 'অপারেটর', 'sample', 'polyman', 'packing', 'printer', 'printing')):
+        return '২'
+
+    # Fallback: normalize legacy digit grades
+    g_en = g_raw.translate(str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789'))
+    if g_en == '1':
+        return '১'
+    if g_en == '2':
+        return '২'
+    if g_en == '3':
+        return '৩'
+    if service_months < 4.0 and old_gross <= 9875:
+        return 'ট্রেনি'
+    return '৪'
+
+
+def _compute_jan2027_gazette_plan(conn):
+    """Compute complete Jan 1, 2027 Gazette 2026 Increment & Adjustment plan for all pre-Dec 2026 employees."""
+    _ensure_gazette_2027_table(conn)
+    ref_date = date(2027, 1, 1)
+
+    ov_map = {}
+    for r in conn.execute("SELECT * FROM gazette_2027_increments").fetchall():
+        ov_map[str(r['emp_id_en']).strip()] = dict(r)
+
+    emp_rows = conn.execute("""
+        SELECT id, emp_id_en, emp_id_bn, name_bn, name_en, section_en, section_bn,
+               designation_en, designation_bn, grade, gross_salary,
+               joining_date_en, joining_date_bn, gazette_year, increment_effective
+        FROM employees
+        ORDER BY CAST(emp_id_en AS INTEGER), emp_id_en
+    """).fetchall()
+
+    rows_out = []
+    excluded_dec2026_count = 0
+    sec_agg = {}
+    any_applied_at = ''
+
+    tot_cur_gross = 0.0
+    tot_new_gross = 0.0
+    tot_cur_basic = 0.0
+    tot_new_basic = 0.0
+    eligible_5pct_count = 0
+    under_1yr_count = 0
+    custom_override_count = 0
+
+    for row in emp_rows:
+        card = str(row['emp_id_en'] or '').strip()
+        if not card:
+            continue
+        join_raw = (row['joining_date_en'] or row['joining_date_bn'] or '').strip()
+        join_d = _parse_any_date(join_raw)
+        if not join_d and row['joining_date_bn']:
+            join_d = _parse_any_date(row['joining_date_bn'])
+
+        # Exclude Dec 2026+ joiners (already onboarded on 2026 Gazette)
+        if join_d and join_d >= date(2026, 12, 1):
+            excluded_dec2026_count += 1
+            continue
+
+        ov = ov_map.get(card, {})
+        applied_at = str(ov.get('applied_at') or '').strip()
+        if applied_at and not any_applied_at:
+            any_applied_at = applied_at
+
+        # Use pre-apply snapshot if already applied so Before vs After always stays accurate!
+        if applied_at and ov.get('prev_gross_snapshot') is not None:
+            old_gross = float(ov['prev_gross_snapshot'])
+            old_grade = str(ov.get('prev_grade_snapshot') or row['grade'] or '').strip()
+        else:
+            old_gross = float(row['gross_salary']) if row['gross_salary'] else 12500.0
+            old_grade = str(row['grade'] or '').strip()
+
+        sec_en = (row['section_en'] or 'Production').strip()
+        sec_bn = (row['section_bn'] or sec_en).strip()
+        desig_en = (row['designation_en'] or row['designation_bn'] or 'Worker').strip()
+        desig_bn = (row['designation_bn'] or desig_en).strip()
+
+        if join_d:
+            days_srv = max(0, (ref_date - join_d).days)
+            service_years = round(days_srv / 365.25, 2)
+            service_months = round(days_srv / 30.4375, 1)
+            # Legal 1-year completion check by Jan 1, 2027 (e.g., joined <= 2026-01-01)
+            eligible_5pct = (join_d <= date(2026, 1, 1))
+        else:
+            service_years = 1.0
+            service_months = 12.0
+            eligible_5pct = True
+
+        # Old (2023 Gazette) breakdown
+        old_med, old_ta, old_food = 750.0, 450.0, 1250.0
+        old_allow = 2450.0
+        if old_gross <= 9875.0:
+            old_basic = 4950.0
+            old_hr = max(0.0, round(old_gross - old_basic - old_allow, 2))
+        else:
+            old_basic = round((old_gross - old_allow) / 1.5, 2)
+            old_hr = round(old_gross - old_allow - old_basic, 2)
+        is_exempt = is_exempt_from_ot(sec_en, desig_en, card)
+        old_ot_rate = 0.0 if is_exempt else round(old_basic / 104.0, 2)
+
+        auto_grade = _smart_map_gazette_2026_grade(sec_en, desig_en, desig_bn, old_grade, old_gross, service_months)
+        saved_grade = str(ov.get('mapped_grade') or '').strip()
+        mapped_grade = saved_grade if saved_grade in GAZETTE_2026_MAP else auto_grade
+        g_info = GAZETTE_2026_MAP.get(mapped_grade, GAZETTE_2026_MAP['৪'])
+        grade_min_2026 = float(g_info['min_gross'])
+
+        # Clause 13: 5% annual increment on basic if >= 1 year completed (unless HR unchecked include_5pct)
+        include_5pct = int(ov.get('include_5pct')) if ov.get('include_5pct') is not None else (1 if eligible_5pct else 0)
+        if include_5pct and eligible_5pct:
+            pre_inc_basic = old_basic * 1.05
+            pre_inc_gross = round(pre_inc_basic * 1.5 + old_allow, 2)
+        else:
+            pre_inc_basic = old_basic
+            pre_inc_gross = round(old_gross, 2)
+
+        # Clause 4: Guaranteed minimum +2,000 Tk adjustment OR 2026 Gazette grade minimum, whichever is HIGHER
+        rule_plus2000_gross = round(pre_inc_gross + 2000.0)
+        auto_new_gross = float(max(round(grade_min_2026), rule_plus2000_gross))
+
+        custom_gross_raw = ov.get('custom_gross')
+        is_custom = custom_gross_raw is not None and str(custom_gross_raw).strip() != ''
+        if is_custom:
+            final_new_gross = round(float(custom_gross_raw))
+            custom_override_count += 1
+        else:
+            final_new_gross = round(auto_new_gross)
+
+        # New (2026 Gazette) breakdown: Med 1000 + TA 730 + Food 1500 = 3230
+        new_med, new_ta, new_food = 1000.0, 730.0, 1500.0
+        new_allow = 3230.0
+        if mapped_grade in GAZETTE_2026_MAP and final_new_gross == GAZETTE_2026_MAP[mapped_grade]['min_gross']:
+            new_basic = float(GAZETTE_2026_MAP[mapped_grade]['basic'])
+            new_hr = float(GAZETTE_2026_MAP[mapped_grade]['hr'])
+        else:
+            new_basic = round((final_new_gross - new_allow) / 1.5)
+            new_hr = round(final_new_gross - new_allow - new_basic)
+        new_ot_rate = 0.0 if is_exempt else round(new_basic / 104.0, 2)
+
+        inc_amt = round(final_new_gross - old_gross)
+        inc_pct = round((inc_amt / old_gross) * 100.0, 2) if old_gross > 0 else 0.0
+
+        if is_custom:
+            basis_bn = 'কাস্টম অনুমোদিত'
+        elif final_new_gross == round(grade_min_2026) and grade_min_2026 >= rule_plus2000_gross:
+            basis_bn = 'গেজেট ২০২৬ সর্বনিম্ন স্কেল'
+        elif include_5pct and eligible_5pct:
+            basis_bn = '৫% ইনক্রিমেন্ট + ২,০০০৳ সমন্বয়'
+        else:
+            basis_bn = '+২,০০০৳ ন্যূনতম সমন্বয়'
+
+        if eligible_5pct:
+            eligible_5pct_count += 1
+        else:
+            under_1yr_count += 1
+
+        tot_cur_gross += old_gross
+        tot_new_gross += final_new_gross
+        tot_cur_basic += old_basic
+        tot_new_basic += new_basic
+
+        if sec_en not in sec_agg:
+            sec_agg[sec_en] = {
+                'section': sec_en, 'count': 0, 'eligible_5pct': 0,
+                'current_gross': 0.0, 'new_gross': 0.0, 'increase': 0.0
+            }
+        sa = sec_agg[sec_en]
+        sa['count'] += 1
+        if eligible_5pct:
+            sa['eligible_5pct'] += 1
+        sa['current_gross'] += old_gross
+        sa['new_gross'] += final_new_gross
+        sa['increase'] += inc_amt
+
+        rows_out.append({
+            'id': row['id'],
+            'emp_id_en': card,
+            'emp_id_bn': row['emp_id_bn'] or _to_bn_digits(card),
+            'name_bn': row['name_bn'] or row['name_en'] or '',
+            'name_en': row['name_en'] or row['name_bn'] or '',
+            'section_en': sec_en,
+            'section_bn': sec_bn,
+            'designation_en': desig_en,
+            'designation_bn': desig_bn,
+            'joining_date_en': join_d.isoformat() if join_d else '',
+            'joining_date_bn': row['joining_date_bn'] or (_iso_to_bn_date(join_d.isoformat()) if join_d else ''),
+            'service_years': service_years,
+            'service_months': service_months,
+            'eligible_5pct': bool(eligible_5pct),
+            'include_5pct': bool(include_5pct),
+            'old_grade': old_grade,
+            'old_gross': round(old_gross),
+            'old_basic': round(old_basic),
+            'old_hr': round(old_hr),
+            'old_med': int(old_med),
+            'old_ta': int(old_ta),
+            'old_food': int(old_food),
+            'old_ot_rate': old_ot_rate,
+            'auto_grade': auto_grade,
+            'mapped_grade': mapped_grade,
+            'grade_label_bn': g_info['label_bn'],
+            'grade_min_2026': round(grade_min_2026),
+            'pre_inc_gross': round(pre_inc_gross),
+            'rule_plus2000_gross': int(rule_plus2000_gross),
+            'auto_new_gross': round(auto_new_gross),
+            'custom_gross': round(float(custom_gross_raw)) if is_custom else None,
+            'final_new_gross': round(final_new_gross),
+            'is_custom': is_custom,
+            'is_grade_overridden': bool(saved_grade and saved_grade != auto_grade),
+            'new_basic': round(new_basic),
+            'new_hr': round(new_hr),
+            'new_med': int(new_med),
+            'new_ta': int(new_ta),
+            'new_food': int(new_food),
+            'new_ot_rate': new_ot_rate,
+            'increase_amount': int(inc_amt),
+            'increase_pct': inc_pct,
+            'basis_bn': basis_bn,
+            'note': str(ov.get('note') or ''),
+            'applied_at': applied_at,
+        })
+
+    sec_list = []
+    for sa in sorted(sec_agg.values(), key=lambda x: (-x['new_gross'], x['section'])):
+        sa['current_gross'] = round(sa['current_gross'])
+        sa['new_gross'] = round(sa['new_gross'])
+        sa['increase'] = round(sa['increase'])
+        sa['increase_pct'] = round((sa['increase'] / sa['current_gross']) * 100.0, 2) if sa['current_gross'] > 0 else 0.0
+        sec_list.append(sa)
+
+    tot_inc = round(tot_new_gross - tot_cur_gross)
+    tot_inc_pct = round((tot_inc / tot_cur_gross) * 100.0, 2) if tot_cur_gross > 0 else 0.0
+
+    return {
+        'success': True,
+        'effective_date': '2027-01-01',
+        'effective_month_bn': 'জানুয়ারী, ২০২৭',
+        'is_applied': bool(any_applied_at),
+        'applied_at': any_applied_at,
+        'excluded_dec2026_count': excluded_dec2026_count,
+        'grades_catalog': GAZETTE_2026_GRADES,
+        'summary': {
+            'total_employees': len(rows_out),
+            'eligible_5pct_count': eligible_5pct_count,
+            'under_1yr_count': under_1yr_count,
+            'custom_override_count': custom_override_count,
+            'current_total_gross': round(tot_cur_gross),
+            'new_total_gross': round(tot_new_gross),
+            'total_increase': tot_inc,
+            'total_increase_pct': tot_inc_pct,
+            'current_total_basic': round(tot_cur_basic),
+            'new_total_basic': round(tot_new_basic),
+        },
+        'sections': sec_list,
+        'rows': rows_out,
+    }
+
+
+@app.route('/api/gazette-2027-increment', methods=['GET'])
+def api_gazette_2027_increment():
+    conn = get_db()
+    try:
+        payload = _compute_jan2027_gazette_plan(conn)
+        return jsonify(payload)
+    finally:
+        conn.close()
+
+
+@app.route('/api/gazette-2027-increment/override', methods=['POST'])
+def api_gazette_2027_increment_override():
+    data = request.get_json(silent=True) or {}
+    emp_id_en = str(data.get('emp_id_en') or '').strip()
+    if not emp_id_en:
+        return jsonify({'success': False, 'message': 'কর্মীর আইডি পাওয়া যায়নি।'}), 400
+
+    conn = get_db()
+    try:
+        _ensure_gazette_2027_table(conn)
+        if data.get('reset'):
+            conn.execute("""
+                UPDATE gazette_2027_increments
+                SET mapped_grade = '', custom_gross = NULL, include_5pct = 1, note = '', updated_at = CURRENT_TIMESTAMP
+                WHERE emp_id_en = ?
+            """, (emp_id_en,))
+            conn.commit()
+            plan = _compute_jan2027_gazette_plan(conn)
+            plan['message'] = f'আইডি {emp_id_en} এর কাস্টম পরিবর্তন রিসেট করা হয়েছে।'
+            return jsonify(plan)
+
+        existing = conn.execute("SELECT * FROM gazette_2027_increments WHERE emp_id_en = ?", (emp_id_en,)).fetchone()
+        cur_grade = existing['mapped_grade'] if existing else ''
+        cur_custom = existing['custom_gross'] if existing else None
+        cur_inc5 = existing['include_5pct'] if existing else 1
+        cur_note = existing['note'] if existing else ''
+
+        if 'mapped_grade' in data:
+            mg = str(data.get('mapped_grade') or '').strip()
+            cur_grade = mg if mg in GAZETTE_2026_MAP else ''
+        if 'custom_gross' in data:
+            cg = data.get('custom_gross')
+            if cg is None or str(cg).strip() == '':
+                cur_custom = None
+            else:
+                cur_custom = max(0.0, float(cg))
+        if 'include_5pct' in data:
+            cur_inc5 = 1 if data.get('include_5pct') else 0
+        if 'note' in data:
+            cur_note = str(data.get('note') or '').strip()
+
+        conn.execute("""
+            INSERT INTO gazette_2027_increments (emp_id_en, mapped_grade, custom_gross, include_5pct, note, updated_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(emp_id_en) DO UPDATE SET
+                mapped_grade = excluded.mapped_grade,
+                custom_gross = excluded.custom_gross,
+                include_5pct = excluded.include_5pct,
+                note = excluded.note,
+                updated_at = CURRENT_TIMESTAMP
+        """, (emp_id_en, cur_grade, cur_custom, cur_inc5, cur_note))
+        conn.commit()
+        plan = _compute_jan2027_gazette_plan(conn)
+        plan['message'] = f'আইডি {emp_id_en} এর জানুয়ারী ২০২৭ ইনক্রিমেন্ট আপডেট সংরক্ষিত হয়েছে।'
+        return jsonify(plan)
+    finally:
+        conn.close()
+
+
+@app.route('/api/gazette-2027-increment/apply', methods=['POST'])
+def api_gazette_2027_increment_apply():
+    """Apply the verified Jan 2027 Gazette 2026 increment plan to employees table (with auto backup)."""
+    data = request.get_json(silent=True) or {}
+    if not data.get('confirm'):
+        return jsonify({'success': False, 'message': 'নিশ্চিতকরণ (confirm=true) ছাড়া মূল প্রোফাইল পরিবর্তন করা যাবে না।'}), 400
+
+    # Create safety DB snapshot outside git repo before touching employees
+    backup_path = ''
+    try:
+        import shutil
+        backup_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'backups'))
+        os.makedirs(backup_dir, exist_ok=True)
+        ts = bd_now().strftime('%Y-%m-%d_%H-%M-%S')
+        backup_path = os.path.join(backup_dir, f'personal_files_PRE_JAN2027_GAZETTE_{ts}.db')
+        shutil.copy2(DB_PATH, backup_path)
+    except Exception:
+        backup_path = ''
+
+    conn = get_db()
+    try:
+        plan = _compute_jan2027_gazette_plan(conn)
+        now_str = bd_now().strftime('%Y-%m-%d %H:%M:%S')
+        updated_cnt = 0
+
+        for r in plan['rows']:
+            card = r['emp_id_en']
+            conn.execute("""
+                INSERT INTO gazette_2027_increments (
+                    emp_id_en, mapped_grade, custom_gross, include_5pct, note,
+                    prev_gross_snapshot, prev_grade_snapshot, applied_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(emp_id_en) DO UPDATE SET
+                    mapped_grade = excluded.mapped_grade,
+                    prev_gross_snapshot = COALESCE(gazette_2027_increments.prev_gross_snapshot, excluded.prev_gross_snapshot),
+                    prev_grade_snapshot = CASE WHEN COALESCE(gazette_2027_increments.prev_grade_snapshot, '') = '' THEN excluded.prev_grade_snapshot ELSE gazette_2027_increments.prev_grade_snapshot END,
+                    applied_at = excluded.applied_at,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (
+                card, r['mapped_grade'], r['custom_gross'], 1 if r['include_5pct'] else 0, r['note'],
+                r['old_gross'], r['old_grade'], now_str
+            ))
+
+            conn.execute("""
+                UPDATE employees
+                SET grade = ?,
+                    gross_salary = ?,
+                    increment_pct = ?,
+                    increment_effective = ?,
+                    gazette_year = '2026'
+                WHERE emp_id_en = ?
+            """, (
+                r['mapped_grade'],
+                r['final_new_gross'],
+                r['increase_pct'],
+                'জানুয়ারী, ২০২৭',
+                card
+            ))
+            updated_cnt += 1
+
+        conn.commit()
+        new_plan = _compute_jan2027_gazette_plan(conn)
+        new_plan['updated_count'] = updated_cnt
+        new_plan['backup_path'] = backup_path
+        new_plan['message'] = f'✅ সফলভাবে {updated_cnt} জন কর্মীর মূল প্রোফাইল জানুয়ারী ২০২৭ (গেজেট ২০২৬) অনুযায়ী আপডেট করা হয়েছে!'
+        return jsonify(new_plan)
+    finally:
+        conn.close()
+
+
+@app.route('/api/gazette-2027-increment/export-excel', methods=['GET'])
+def api_gazette_2027_increment_excel():
+    """Export styled 2-sheet Excel workbook for MD/HR approval of Jan 2027 Gazette 2026 Increment."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    conn = get_db()
+    try:
+        plan = _compute_jan2027_gazette_plan(conn)
+    finally:
+        conn.close()
+
+    wb = openpyxl.Workbook()
+    thin = Side(style='thin', color='CBD5E1')
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_fill = PatternFill('solid', fgColor='0F172A')
+    sub_fill = PatternFill('solid', fgColor='0F766E')
+    tot_fill = PatternFill('solid', fgColor='DCFCE7')
+    zebra_fill = PatternFill('solid', fgColor='F8FAFC')
+    hdr_font = Font(name='Calibri', size=10, bold=True, color='FFFFFF')
+    title_font = Font(name='Calibri', size=14, bold=True, color='0F172A')
+    bold_font = Font(name='Calibri', size=10, bold=True, color='0F172A')
+    norm_font = Font(name='Calibri', size=10, color='1E293B')
+
+    # --- SHEET 1: Executive Section Summary ---
+    ws1 = wb.active
+    ws1.title = 'Executive Summary'
+    ws1.merge_cells('A1:H1')
+    ws1['A1'] = 'FAIR POLY LTD. — JANUARY 2027 GAZETTE 2026 INCREMENT & SALARY ADJUSTMENT SUMMARY'
+    ws1['A1'].font = title_font
+    ws1['A1'].alignment = Alignment(horizontal='center', vertical='center')
+    ws1.row_dimensions[1].height = 28
+
+    ws1.merge_cells('A2:H2')
+    ws1['A2'] = 'Bangladesh Gazette (Dec 12, 2026) | Effective: 01 January 2027 | Formula: 5% Basic Increment (>=1 Yr, Clause 13) + MAX(2026 Grade Min, Pre-Inc + 2,000 Tk, Clause 4) | Allowances: Med 1,000 + TA 730 + Food 1,500 = 3,230 Tk'
+    ws1['A2'].font = Font(name='Calibri', size=9.5, italic=True, color='334155')
+    ws1['A2'].alignment = Alignment(horizontal='center', vertical='center')
+    ws1.row_dimensions[2].height = 20
+
+    s_headers = ['SL', 'Section', 'Employees', '>=1 Yr (5%)', 'Current Gross (Dec 2026)', 'New Gross (Jan 2027)', 'Monthly Increase (+Tk)', 'Increase (%)']
+    ws1.append([])
+    ws1.append(s_headers)
+    for c_idx in range(1, 9):
+        cell = ws1.cell(row=4, column=c_idx)
+        cell.fill = sub_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal='center', vertical='center')
+        cell.border = border_all
+    ws1.row_dimensions[4].height = 24
+
+    for idx, s in enumerate(plan['sections'], 1):
+        r_idx = 4 + idx
+        ws1.append([idx, s['section'], s['count'], s['eligible_5pct'], s['current_gross'], s['new_gross'], s['increase'], s['increase_pct'] / 100.0])
+        for c_idx in range(1, 9):
+            cell = ws1.cell(row=r_idx, column=c_idx)
+            cell.font = norm_font
+            cell.border = border_all
+            if idx % 2 == 0:
+                cell.fill = zebra_fill
+            if c_idx in (5, 6, 7):
+                cell.number_format = '#,##0'
+                cell.alignment = Alignment(horizontal='right')
+            elif c_idx == 8:
+                cell.number_format = '0.00%'
+                cell.alignment = Alignment(horizontal='right')
+            elif c_idx in (1, 3, 4):
+                cell.alignment = Alignment(horizontal='center')
+
+    sm = plan['summary']
+    t_row = 5 + len(plan['sections'])
+    ws1.append(['', 'GRAND TOTAL (PRE-DEC 2026)', sm['total_employees'], sm['eligible_5pct_count'], sm['current_total_gross'], sm['new_total_gross'], sm['total_increase'], sm['total_increase_pct'] / 100.0])
+    for c_idx in range(1, 9):
+        cell = ws1.cell(row=t_row, column=c_idx)
+        cell.fill = tot_fill
+        cell.font = bold_font
+        cell.border = border_all
+        if c_idx in (5, 6, 7):
+            cell.number_format = '#,##0'
+            cell.alignment = Alignment(horizontal='right')
+        elif c_idx == 8:
+            cell.number_format = '0.00%'
+            cell.alignment = Alignment(horizontal='right')
+        elif c_idx in (1, 3, 4):
+            cell.alignment = Alignment(horizontal='center')
+
+    for col_i, w in enumerate([6, 22, 12, 13, 22, 22, 20, 14], 1):
+        ws1.column_dimensions[get_column_letter(col_i)].width = w
+
+    # --- SHEET 2: Detailed Employee Plan (All 103) ---
+    ws2 = wb.create_sheet('Jan 2027 Increment Plan')
+    ws2.merge_cells('A1:V1')
+    ws2['A1'] = 'FAIR POLY LTD. — EMPLOYEE-WISE JANUARY 2027 GAZETTE 2026 INCREMENT & SALARY ADJUSTMENT SHEET'
+    ws2['A1'].font = title_font
+    ws2['A1'].alignment = Alignment(horizontal='center', vertical='center')
+    ws2.row_dimensions[1].height = 26
+
+    headers = [
+        'SL', 'Card No', 'Employee Name', 'Section', 'Designation', 'Joining Date',
+        'Service (Yrs)', '5% Eligible', 'Old Grade', 'Current Gross (Dec 26)', 'Pre-Inc Gross (5%)',
+        '2026 Grade', '2026 Min', 'New Basic', 'New H/Rent (50%)', 'Med', 'TA', 'Food',
+        'New Gross (Jan 27)', 'Increase (+Tk)', 'Inc (%)', 'New OT Rate'
+    ]
+    ws2.append(headers)
+    for c_idx in range(1, len(headers) + 1):
+        cell = ws2.cell(row=2, column=c_idx)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        cell.border = border_all
+    ws2.row_dimensions[2].height = 28
+    ws2.freeze_panes = 'D3'
+
+    for idx, r in enumerate(plan['rows'], 1):
+        row_num = 2 + idx
+        ws2.append([
+            idx, r['emp_id_en'], r['name_en'] or r['name_bn'], r['section_en'], r['designation_en'],
+            r['joining_date_en'], r['service_years'], 'Yes' if r['eligible_5pct'] else 'No (<1y)',
+            r['old_grade'], r['old_gross'], r['pre_inc_gross'],
+            r['mapped_grade'], r['grade_min_2026'], r['new_basic'], r['new_hr'],
+            r['new_med'], r['new_ta'], r['new_food'],
+            r['final_new_gross'], r['increase_amount'], r['increase_pct'] / 100.0, r['new_ot_rate']
+        ])
+        for c_idx in range(1, len(headers) + 1):
+            cell = ws2.cell(row=row_num, column=c_idx)
+            cell.font = norm_font
+            cell.border = border_all
+            if idx % 2 == 0:
+                cell.fill = zebra_fill
+            if c_idx in (10, 11, 13, 14, 15, 16, 17, 18, 19, 20):
+                cell.number_format = '#,##0'
+                cell.alignment = Alignment(horizontal='right')
+            elif c_idx == 21:
+                cell.number_format = '0.0%'
+                cell.alignment = Alignment(horizontal='right')
+            elif c_idx == 22:
+                cell.number_format = '0.00'
+                cell.alignment = Alignment(horizontal='right')
+            elif c_idx in (1, 2, 6, 7, 8, 9, 12):
+                cell.alignment = Alignment(horizontal='center')
+            if c_idx == 19:
+                cell.font = bold_font
+
+    tot_r2 = 3 + len(plan['rows'])
+    ws2.append([
+        '', '', 'GRAND TOTAL', '', '', '', '', '', '',
+        sm['current_total_gross'], '', '', '', sm['new_total_basic'], '', '', '', '',
+        sm['new_total_gross'], sm['total_increase'], sm['total_increase_pct'] / 100.0, ''
+    ])
+    for c_idx in range(1, len(headers) + 1):
+        cell = ws2.cell(row=tot_r2, column=c_idx)
+        cell.fill = tot_fill
+        cell.font = bold_font
+        cell.border = border_all
+        if c_idx in (10, 14, 19, 20):
+            cell.number_format = '#,##0'
+            cell.alignment = Alignment(horizontal='right')
+        elif c_idx == 21:
+            cell.number_format = '0.00%'
+            cell.alignment = Alignment(horizontal='right')
+
+    col_widths = [5, 9, 24, 15, 22, 12, 10, 10, 10, 14, 14, 14, 11, 11, 11, 8, 8, 8, 15, 13, 9, 11]
+    for col_i, w in enumerate(col_widths, 1):
+        ws2.column_dimensions[get_column_letter(col_i)].width = w
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    return send_file(
+        out,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        as_attachment=True,
+        download_name='Fair_Poly_Jan2027_Gazette2026_Increment_Plan.xlsx'
+    )
+
 
 def open_browser(port=5050):
     try:
