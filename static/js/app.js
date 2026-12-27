@@ -4471,8 +4471,11 @@ function renderDailyAttendanceTable(records) {
                         ✏️ এডিট
                     </button>
                     ${(r.status === 'Present' || r.status === 'Late') ? `<button type="button" class="btn btn-sm" style="background:#dc2626; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:3px;" onclick="quickMarkManualAbsent('${r.card_no}', '${(r.name || '').replace(/'/g, "\\'")}')" title="ভুলবশত প্রেজেন্ট বাতিল করে ১-ক্লিকে অনুপস্থিত (Absent) করুন">❌ অ্যাবসেন্ট</button>` : ''}
-                    <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" onclick="openIndividualMonthlyAttModal('${r.card_no}')" title="১-ক্লিকে এই কর্মীর পুরো মাসের হাজিরা দেখুন">
+                    <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; margin-right:3px;" onclick="openIndividualMonthlyAttModal('${r.card_no}')" title="১-ক্লিকে এই কর্মীর পুরো মাসের হাজিরা দেখুন">
                         👁️ বিস্তারিত
+                    </button>
+                    <button type="button" class="btn btn-sm" style="background:#0f172a; color:white; border:none; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" onclick="quickPrintIndividualAtt('${r.card_no}')" title="১-ক্লিকে এই কর্মীর মাসিক হাজিরা / জব কার্ড প্রিন্ট করুন">
+                        🖨️
                     </button>
                 </td>
             </tr>
@@ -5854,8 +5857,202 @@ async function syncPayrollFromAttendance() {
     }
 }
 
+async function quickPrintIndividualAtt(cardNo, month) {
+    await openIndividualMonthlyAttModal(cardNo, month);
+    setTimeout(() => {
+        if (currentIndividualData && currentIndividualData.day_logs) {
+            printIndividualAttendanceCard();
+        }
+    }, 180);
+}
+
 function printIndividualAttendanceCard() {
-    window.print();
+    if (!currentIndividualData || !currentIndividualData.day_logs) {
+        alert('প্রিন্ট করার মতো কর্মীর হাজিরা ডাটা এখনো লোড হয়নি!');
+        return;
+    }
+    const emp = currentIndividualData.employee || {};
+    const st = currentIndividualData.stats || {};
+    const dayLogs = currentIndividualData.day_logs || [];
+    const monthLbl = currentIndividualData.month || '';
+    const esc = (s) => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const companyEn = document.querySelector('.printFactoryNameEn')?.innerText?.trim() || 'FAIR POLY LTD.';
+    const companyBn = document.querySelector('.printFactoryNameBn')?.innerText?.trim() || 'ফেয়ার পলি লিঃ';
+    const printTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+    const statusBadgeHtml = (d) => {
+        if (d.status === 'Present') return `<span class="jc-b jc-g">উপস্থিত</span>`;
+        if (d.status === 'Late') return `<span class="jc-b jc-a">বিলম্ব (Late)</span>`;
+        if (d.status === 'NightPending') return `<span class="jc-b jc-p">${esc(d.status_bn || 'নাইট শিফট (রাত ৮টায়)')}</span>`;
+        if (d.status === 'Future') return `<span class="jc-b jc-s">ভবিষ্যৎ</span>`;
+        if (d.status === 'Holiday') return `<span class="jc-b jc-p">${esc(d.status_bn || 'হলিডে')}</span>`;
+        if (d.status === 'Weekend') return `<span class="jc-b jc-y">সাপ্তাহিক ছুটি</span>`;
+        if (d.status === 'Leave') return `<span class="jc-b jc-k">${esc(d.status_bn || 'ছুটি')}</span>`;
+        return `<span class="jc-b jc-r">অনুপস্থিত</span>`;
+    };
+
+    const shiftText = (d) => {
+        if (d.shift_type === 'Day') return '☀️ ডে শিফট';
+        if (d.shift_type === 'Night') return '🌙 নাইট শিফট';
+        if (d.status === 'Holiday') return esc(d.shift_badge || 'হলিডে');
+        if (d.status === 'Weekend') return 'সাপ্তাহিক ছুটি';
+        if (d.status === 'Leave') return 'অনুমোদিত ছুটি';
+        return '—';
+    };
+
+    const rowsHtml = dayLogs.map((d, i) => {
+        const dayNum = (d.date || '').split('-')[2] || (i + 1);
+        const otTxt = (d.ot_hours && d.ot_hours > 0) ? `${d.ot_hours} ঘণ্টা` : '০';
+        const rowBg = (d.status === 'Weekend' || d.status === 'Holiday') ? 'background:#fafaf9;' : (i % 2 === 1 ? 'background:#f8fafc;' : '');
+        return `
+            <tr style="${rowBg}">
+                <td style="font-weight:700;">${esc(dayNum)}</td>
+                <td>${esc(d.weekday || '-')}</td>
+                <td>${shiftText(d)}</td>
+                <td style="font-weight:600; color:${d.in_time && d.in_time !== '-' && d.in_time !== '—' ? '#047857' : '#94a3b8'};">${esc(d.in_time || '—')}</td>
+                <td style="font-weight:600; color:${d.out_time && d.out_time !== '-' && d.out_time !== '—' ? '#1d4ed8' : '#94a3b8'};">${esc(d.out_time || '—')}</td>
+                <td>${esc(d.duration || '—')}</td>
+                <td style="font-weight:${d.ot_hours > 0 ? '700' : '400'}; color:${d.ot_hours > 0 ? '#c2410c' : '#64748b'};">${otTxt}</td>
+                <td>${statusBadgeHtml(d)}</td>
+            </tr>`;
+    }).join('');
+
+    const otTotalHrs = st.total_ot_hours || 0;
+    const otTotalAmt = st.ot_amount ? `৳ ${Math.round(st.ot_amount).toLocaleString()}` : (st.is_ot_exempt ? 'প্রযোজ্য নয় (স্টাফ)' : '৳ ০');
+    const photoHtml = (emp.photo && !String(emp.photo).includes('default_logo'))
+        ? `<img src="${emp.photo}" style="width:42px; height:48px; object-fit:cover; border-radius:4px; border:1px solid #94a3b8;">`
+        : '';
+
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<title>Job Card - ${esc(emp.card_no)} - ${esc(monthLbl)}</title>
+<style>
+    @page { size: A4 portrait; margin: 7mm 8mm; }
+    * { box-sizing: border-box; }
+    body {
+        font-family: 'Segoe UI', 'Nirmala UI', 'Kalpurush', Arial, sans-serif;
+        margin: 0; padding: 0; color: #0f172a; background: #ffffff;
+        -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .jc-hdr { text-align: center; border-bottom: 1.5px solid #0f172a; padding-bottom: 4px; margin-bottom: 6px; }
+    .jc-co-en { font-size: 16px; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; }
+    .jc-co-bn { font-size: 10px; color: #475569; margin-top: 1px; }
+    .jc-title { display: inline-block; margin-top: 4px; padding: 2px 14px; background: #eff6ff; border: 1px solid #1d4ed8; color: #1e3a8a; border-radius: 4px; font-size: 11px; font-weight: 800; }
+    .jc-emp {
+        display: flex; align-items: center; gap: 10px; border: 1px solid #cbd5e1; background: #f8fafc;
+        border-radius: 5px; padding: 5px 9px; margin-bottom: 6px; font-size: 10px;
+    }
+    .jc-emp-grid { flex: 1; display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 2px 10px; }
+    .jc-kpi { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-bottom: 6px; }
+    .jc-kpi-box { border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 4px; text-align: center; }
+    .jc-kpi-l { display: block; font-size: 8px; color: #475569; font-weight: 600; }
+    .jc-kpi-v { display: block; font-size: 10.5px; font-weight: 800; color: #0f172a; }
+    table.jc-tbl { width: 100%; border-collapse: collapse; font-size: 9.2px; text-align: center; }
+    table.jc-tbl th { background: #e2e8f0; color: #0f172a; border: 1px solid #64748b; padding: 3px 3px; font-weight: 700; }
+    table.jc-tbl td { border: 1px solid #cbd5e1; padding: 2.3px 4px; line-height: 1.2; }
+    table.jc-tbl tfoot td { background: #fff7ed; border: 1px solid #94a3b8; font-weight: 800; padding: 4px 5px; font-size: 9.8px; }
+    .jc-b { display: inline-block; padding: 1px 6px; border-radius: 8px; font-size: 8.5px; font-weight: 700; white-space: nowrap; }
+    .jc-g { background: #dcfce7; color: #15803d; }
+    .jc-a { background: #fef3c7; color: #b45309; }
+    .jc-r { background: #fee2e2; color: #b91c1c; }
+    .jc-p { background: #f3e8ff; color: #6d28d9; }
+    .jc-k { background: #e0f2fe; color: #0369a1; }
+    .jc-y { background: #fefce8; color: #a16207; }
+    .jc-s { background: #f1f5f9; color: #64748b; }
+    .jc-sign { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 22px; page-break-inside: avoid; }
+    .jc-sign-item { text-align: center; border-top: 1px solid #334155; padding-top: 3px; font-size: 9.5px; font-weight: 700; color: #0f172a; }
+    .jc-foot-meta { display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; margin-top: 6px; }
+</style>
+</head>
+<body>
+    <div class="jc-hdr">
+        <div class="jc-co-en">${esc(companyEn)}</div>
+        <div class="jc-co-bn">${esc(companyBn)} • কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</div>
+        <div class="jc-title">ব্যক্তিগত মাসিক হাজিরা ও জব কার্ড (INDIVIDUAL MONTHLY JOB CARD) — ${esc(monthLbl)}</div>
+    </div>
+
+    <div class="jc-emp">
+        ${photoHtml}
+        <div class="jc-emp-grid">
+            <div><strong>কর্মীর নাম:</strong> ${esc(emp.name || '-')}</div>
+            <div><strong>কার্ড নং:</strong> ${esc(emp.card_no || '-')}</div>
+            <div><strong>মাস:</strong> ${esc(monthLbl)}</div>
+            <div><strong>পদবী:</strong> ${esc(emp.designation || '-')}</div>
+            <div><strong>সেকশন:</strong> ${esc(emp.section || '-')}</div>
+            <div><strong>গ্রস বেতন:</strong> ৳ ${Number(emp.gross || 0).toLocaleString()}</div>
+        </div>
+    </div>
+
+    <div class="jc-kpi">
+        <div class="jc-kpi-box"><span class="jc-kpi-l">মাসের দিন</span><span class="jc-kpi-v">${st.num_days || 30}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #16a34a;"><span class="jc-kpi-l">উপস্থিত</span><span class="jc-kpi-v" style="color:#15803d;">${st.present_days || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #dc2626;"><span class="jc-kpi-l">অনুপস্থিত</span><span class="jc-kpi-v" style="color:#b91c1c;">${st.absent_days || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #0284c7;"><span class="jc-kpi-l">ছুটি (L)</span><span class="jc-kpi-v" style="color:#0369a1;">${st.leave_days || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #eab308;"><span class="jc-kpi-l">হলিডে (H)</span><span class="jc-kpi-v" style="color:#a16207;">${st.holiday_days || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #f59e0b;"><span class="jc-kpi-l">বিলম্ব</span><span class="jc-kpi-v" style="color:#b45309;">${st.late_days || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #7c3aed;"><span class="jc-kpi-l">ডে / নাইট</span><span class="jc-kpi-v" style="color:#6d28d9;">${st.day_shifts || 0}/${st.night_shifts || 0}</span></div>
+        <div class="jc-kpi-box" style="border-top:2px solid #ea580c;"><span class="jc-kpi-l">মোট ওটি</span><span class="jc-kpi-v" style="color:#c2410c;">${otTotalHrs} ঘ.</span></div>
+    </div>
+
+    <table class="jc-tbl">
+        <thead>
+            <tr>
+                <th style="width:30px;">তাং</th>
+                <th style="width:58px;">বার</th>
+                <th style="width:88px;">শিফট</th>
+                <th style="width:62px;">ইন-টাইম</th>
+                <th style="width:62px;">আউট-টাইম</th>
+                <th style="width:82px;">কাজের সময়</th>
+                <th style="width:52px;">ওভারটাইম</th>
+                <th style="width:88px;">স্ট্যাটাস</th>
+            </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot>
+            <tr>
+                <td colspan="6" style="text-align:right;">মাসিক ওভারটাইম সাবটোটাল (Monthly OT Subtotal):</td>
+                <td style="color:#c2410c;">${otTotalHrs} ঘণ্টা</td>
+                <td style="color:#15803d;">${otTotalAmt}</td>
+            </tr>
+        </tfoot>
+    </table>
+
+    <div class="jc-sign">
+        <div class="jc-sign-item">কর্মীর স্বাক্ষর (Employee)</div>
+        <div class="jc-sign-item">প্রস্তুতকারী (HR &amp; Admin)</div>
+        <div class="jc-sign-item">অনুমোদনকারী (Manager / GM)</div>
+    </div>
+    <div class="jc-foot-meta">
+        <span>Fair Poly Ltd. HR &amp; Biometric Attendance System</span>
+        <span>প্রিন্ট সময়: ${esc(printTime)}</span>
+    </div>
+</body>
+</html>`;
+
+    let iframe = document.getElementById('indivAttPrintFrame');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'indivAttPrintFrame';
+        iframe.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
+        document.body.appendChild(iframe);
+    }
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(htmlDoc);
+    doc.close();
+    setTimeout(() => {
+        try {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+        } catch (e) {
+            console.error('Individual print error:', e);
+            alert('প্রিন্ট ডায়ালগ খোলা যায়নি, অনুগ্রহ করে আবার চেষ্টা করুন।');
+        }
+    }, 180);
 }
 
 function exportIndividualAttendanceToExcel() {
