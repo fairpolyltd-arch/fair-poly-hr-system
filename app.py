@@ -163,7 +163,8 @@ def init_db():
         ('settlement_deduction', 'REAL DEFAULT 0'),
         ('appraisal_scores', 'TEXT'),
         ('leave_records', 'TEXT'),
-        ('rfid_card_no', 'TEXT')
+        ('rfid_card_no', 'TEXT'),
+        ('gender', "TEXT DEFAULT ''")
     ]
     for col_name, col_type in new_cols:
         if col_name not in cols:
@@ -171,6 +172,22 @@ def init_db():
                 cursor.execute(f"ALTER TABLE employees ADD COLUMN {col_name} {col_type}")
             except Exception:
                 pass
+    # Auto-backfill blank gender values cleanly for existing workers (never overwrites saved values)
+    try:
+        cursor.execute("SELECT id, name_bn, name_en, gender FROM employees WHERE gender IS NULL OR TRIM(gender) = ''")
+        blank_g = cursor.fetchall()
+        if blank_g:
+            f_hints = ('মোসাঃ', 'মোছাঃ', 'মোসাম্মৎ', 'বেগম', 'আক্তার', 'আকতার', 'খাতুন', 'সুলতানা', 'পারভীন',
+                       'পারভিন', 'ফাতেমা', 'নাজমা', 'সালমা', 'রানী', 'রানি', 'দেবী', 'ইয়াসমিন', 'ইয়াসমিন',
+                       'জান্নাত', 'নাসরিন', 'রুবিনা', 'শিরিন', 'সাবিনা', 'তাসলিমা', 'রোকেয়া', 'রোকেয়া', 'সুমাইয়া',
+                       'mst', 'mrs', 'ms.', 'miss', 'begum', 'akter', 'akhter', 'khatun', 'sultana', 'parvin',
+                       'parveen', 'fatema', 'fatima', 'nazma', 'salma', 'rani', 'devi', 'yasmin', 'sony das')
+            for r_id, r_bn, r_en, _ in blank_g:
+                combo = f"{r_bn or ''} {r_en or ''}".lower()
+                g_val = 'মহিলা' if any(h in combo for h in f_hints) else 'পুরুষ'
+                cursor.execute("UPDATE employees SET gender = ? WHERE id = ?", (g_val, r_id))
+    except Exception:
+        pass
     conn.commit()
 
     # Seed sample employees if empty
@@ -419,7 +436,7 @@ ALL_FIELDS = [
     'designation_bn', 'designation_en', 'grade', 'gross_salary', 'section_bn', 'section_en',
     'line_no', 'perm_village_bn', 'perm_post_bn', 'perm_thana_bn', 'perm_dist_bn',
     'pres_village_bn', 'pres_village_en', 'pres_post_bn', 'pres_thana_bn', 'pres_dist_bn',
-    'dob', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
+    'dob', 'gender', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
     'education', 'experience_years', 'prev_company', 'emergency_mobile',
     'height_feet', 'height_inch', 'weight_kg', 'id_mark', 'blood_group',
     'increment_pct', 'increment_effective', 'worker_photo', 'nominee_photo',

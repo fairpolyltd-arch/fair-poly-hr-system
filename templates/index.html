@@ -1132,6 +1132,19 @@
                                         <td class="cell-extra"></td>
                                     </tr>
 
+                                    <!-- Row 24B: লিঙ্গঃ (Gender) -->
+                                    <tr>
+                                        <td class="cell-label">লিঙ্গঃ</td>
+                                        <td class="cell-value">
+                                            <select id="gender" class="excel-cell-input yellow-bg" style="font-weight:600; cursor:pointer;">
+                                                <option value="পুরুষ">পুরুষ (Male)</option>
+                                                <option value="মহিলা">মহিলা (Female)</option>
+                                                <option value="অন্যান্য">অন্যান্য (Other)</option>
+                                            </select>
+                                        </td>
+                                        <td class="cell-extra"></td>
+                                    </tr>
+
                                     <!-- Row 25: জাতীয়তাঃ -->
                                     <tr>
                                         <td class="cell-label">জাতীয়তাঃ</td>
@@ -3073,6 +3086,7 @@
                     </div>
                     <div class="header-actions" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
                         <button type="button" class="btn btn-primary" onclick="printSalarySheetOnly()">🖨️ শুধু স্যালারি শিট প্রিন্ট</button>
+                        <button type="button" class="btn btn-primary" style="background:#0f766e; border-color:#0f766e;" onclick="openBulkPaySlipModal()" title="বর্তমান স্যালারি শিট বা লাইভ বেতনের সকল কর্মীর পে স্লিপ (প্রতি A4 পেজে ২টি করে) প্রিন্ট করুন">🧾 পে স্লিপ প্রিন্ট (সকল)</button>
                         <button type="button" class="btn btn-outline" onclick="openSalaryPageSetupModal()" style="border-color:#2563eb; color:#1e40af; font-weight:600;">⚙️ পেজ সেটআপ</button>
                         <button type="button" class="btn btn-secondary" onclick="exportPayrollToExcel()">📥 এক্সেল ডাউনলোড (.xlsx)</button>
                     </div>
@@ -4368,7 +4382,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=20261227a"></script>
+    <script src="/static/js/app.js?v=20261227b"></script>
 
     <!-- MANUAL IN/OUT & FRIDAY DUTY MODAL -->
     <div id="manualAttModal" class="modal-overlay" onclick="closeManualAttModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.65); z-index:100000; justify-content:center; align-items:center;">
@@ -4799,6 +4813,29 @@
                 <div style="display:flex; gap:10px; align-items:center;">
                     <button type="button" class="btn btn-secondary" onclick="closeBossAttReportModal()">বন্ধ করুন</button>
                     <button type="button" class="btn btn-primary" style="background:#0f172a; border-color:#0f172a; padding:9px 20px; font-size:13.5px; font-weight:700;" onclick="executeBossAttReportPrint()">🖨️ প্রিন্ট / PDF সেভ করুন</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- OFFICIAL MONTHLY PAY SLIP MODAL (INDIVIDUAL & BULK 2-PER-A4 PRINT) -->
+    <div id="paySlipModal" class="modal-overlay no-print" onclick="closePaySlipModal(event)" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.75); z-index:100030; justify-content:center; align-items:center;">
+        <div class="modal-content" onclick="event.stopPropagation()" style="background:#f8fafc; max-width:920px; width:95%; max-height:93vh; display:flex; flex-direction:column; border-radius:12px; overflow:hidden; box-shadow:0 25px 50px -12px rgba(0,0,0,0.4);">
+            <div style="background:linear-gradient(135deg, #0f766e 0%, #115e59 100%); color:white; padding:13px 20px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                <div>
+                    <h3 id="paySlipModalTitle" style="margin:0; font-size:16px; font-weight:700;">🧾 মজুরী স্লিপ / পে স্লিপ প্রিভিউ (ফরম-৩৮, বিধি-১১১)</h3>
+                    <div id="paySlipModalSub" style="font-size:12px; color:#ccfbf1; margin-top:2px;">প্রতি A4 পেজে ২টি করে কাটিং লাইনসহ পরিষ্কার প্রিন্ট হবে</div>
+                </div>
+                <button type="button" onclick="closePaySlipModal()" style="background:rgba(255,255,255,0.16); color:white; border:none; width:32px; height:32px; border-radius:8px; font-size:16px; cursor:pointer; font-weight:bold;">✕</button>
+            </div>
+            <div style="flex:1; overflow-y:auto; padding:16px 20px; background:#e2e8f0;">
+                <div id="paySlipPreviewArea" style="max-width:790px; margin:0 auto;"></div>
+            </div>
+            <div style="background:#ffffff; border-top:1px solid #e2e8f0; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div id="paySlipCountLbl" style="font-size:12.5px; font-weight:700; color:#0f766e;">মোট পে স্লিপ: —</div>
+                <div style="display:flex; gap:10px; align-items:center;">
+                    <button type="button" class="btn btn-secondary" onclick="closePaySlipModal()">বন্ধ করুন</button>
+                    <button type="button" class="btn btn-primary" style="background:#0f172a; border-color:#0f172a; padding:9px 20px; font-size:13.5px; font-weight:700;" onclick="executePaySlipPrint()">🖨️ প্রিন্ট / PDF সেভ করুন (A4)</button>
                 </div>
             </div>
         </div>

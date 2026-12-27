@@ -2226,7 +2226,7 @@ function loadEmployee(emp) {
         'designation_bn', 'designation_en', 'grade', 'gross_salary', 'section_bn', 'section_en',
         'line_no', 'perm_village_bn', 'perm_post_bn', 'perm_thana_bn', 'perm_dist_bn',
         'pres_village_bn', 'pres_village_en', 'pres_post_bn', 'pres_thana_bn', 'pres_dist_bn',
-        'dob', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
+        'dob', 'gender', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
         'education', 'experience_years', 'prev_company', 'emergency_mobile',
         'height_feet', 'height_inch', 'weight_kg', 'id_mark', 'blood_group',
         'increment_pct', 'increment_effective',
@@ -2343,7 +2343,7 @@ async function saveEmployeeData() {
         'designation_bn', 'designation_en', 'grade', 'gross_salary', 'section_bn', 'section_en',
         'line_no', 'perm_village_bn', 'perm_post_bn', 'perm_thana_bn', 'perm_dist_bn',
         'pres_village_bn', 'pres_village_en', 'pres_post_bn', 'pres_thana_bn', 'pres_dist_bn',
-        'dob', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
+        'dob', 'gender', 'religion', 'nationality', 'nid_no', 'marital_status', 'children_count',
         'education', 'experience_years', 'prev_company', 'emergency_mobile',
         'height_feet', 'height_inch', 'weight_kg', 'id_mark', 'blood_group',
         'increment_pct', 'increment_effective',
@@ -2913,8 +2913,9 @@ function renderLiveMtdTables() {
                 <td style="border:1px solid #cbd5e1; padding:5px 5px;">${r.ot_hours > 0 ? r.ot_hours : '0'}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:right; background:#fffbeb; color:#92400e;">${Math.round(r.ot_amount).toLocaleString()}</td>
                 <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:right; font-weight:800; background:#f0fdfa; color:#0f766e;">${Math.round(r.total_payable).toLocaleString()}</td>
-                <td class="no-print" style="border:1px solid #cbd5e1; padding:4px;">
+                <td class="no-print" style="border:1px solid #cbd5e1; padding:4px; white-space:nowrap;">
                     <button type="button" onclick="openIndividualMonthlyAttModal('${r.emp_id}', '${activeMonthLbl}')" style="background:#0284c7; color:white; border:none; border-radius:4px; padding:3px 7px; font-size:10.5px; cursor:pointer; font-weight:600;">👁️ দেখুন</button>
+                    <button type="button" onclick="openSinglePaySlip('live_mtd', '${r.emp_id}')" style="background:#0f766e; color:white; border:none; border-radius:4px; padding:3px 7px; font-size:10.5px; cursor:pointer; font-weight:600; margin-left:3px;" title="এই কর্মীর পে স্লিপ প্রিন্ট করুন">🧾 পে স্লিপ</button>
                 </td>
             </tr>
         `;
@@ -3400,6 +3401,7 @@ function renderPayrollTable(records, monthStr, updateSections = true) {
                     <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px; font-size:11px; font-weight:600; cursor:pointer;" onclick="openEditPayrollModal('${rowId}')" title="বেতন ও দিন এডিট করুন">✏️ এডিট</button>
                     <button type="button" class="btn btn-sm" style="background:#16a34a; color:white; border:none; padding:2px 7px; font-size:11px; margin-left:3px; cursor:pointer; border-radius:3px; font-weight:600;" onclick="syncIndividualPayrollFromAtt('${r.emp_id}', '${monthStr}')" title="বায়োমেট্রিক হাজিরা থেকে এই কর্মীর সেলারি ইনপুট করুন">🔄 সিঙ্ক</button>
                     <button type="button" class="btn btn-sm" style="background:#0284c7; color:white; border:none; padding:2px 7px; font-size:11px; margin-left:3px; cursor:pointer; border-radius:3px; font-weight:600;" onclick="openIndividualMonthlyAttModal('${r.emp_id}', '${monthStr}')" title="এই কর্মীর পুরো মাসের হাজিরা বিস্তারিত দেখুন">👁️ হাজিরা</button>
+                    <button type="button" class="btn btn-sm" style="background:#0f766e; color:white; border:none; padding:2px 7px; font-size:11px; margin-left:3px; cursor:pointer; border-radius:3px; font-weight:600;" onclick="openSinglePaySlip('saved', '${r.emp_id}')" title="এই কর্মীর অফিসিয়াল পে স্লিপ (ফরম-৩৮) প্রিন্ট করুন">🧾 পে স্লিপ</button>
                 </td>
                 <td style="border:1px solid #cbd5e1; padding:4px 8px;"></td>
             </tr>
@@ -8543,6 +8545,298 @@ function executeBossAttReportPrint() {
         } catch (e) {
             console.error('Iframe print error:', e);
             alert('প্রিন্ট ডায়ালগ খোলা যায়নি, অনুগ্রহ করে আবার চেষ্টা করুন।');
+        }
+    }, 180);
+}
+
+// ---------------------------------------------------------------------
+// 23. OFFICIAL MONTHLY PAY SLIP (FORM-38, RULE-111 — SINGLE & BULK 2/PAGE)
+// ---------------------------------------------------------------------
+
+let _activePaySlipRecords = [];
+let _activePaySlipMonthLabel = '';
+let _activePaySlipIsLiveMtd = false;
+
+function _psEsc(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _normalizePaySlipRecord(r, mode) {
+    const cid = String(r.emp_id || r.card_no || '').trim();
+    const empObj = (allEmployees || []).find(e => String(e.emp_id_en || '').trim() === cid) || {};
+    const gross = Number(r.gross || 0);
+    const medical = (r.medical !== undefined && r.medical !== null) ? Number(r.medical) : (gross > 3000 ? 750 : 0);
+    const ta = (r.ta !== undefined && r.ta !== null) ? Number(r.ta) : (gross > 3000 ? 450 : 0);
+    const fa = (r.fa !== undefined && r.fa !== null) ? Number(r.fa) : (gross > 3000 ? 1250 : 0);
+    const basic = (r.basic !== undefined && r.basic !== null && Number(r.basic) > 0)
+        ? Number(r.basic)
+        : (gross > 3000 ? Math.round((gross - (medical + ta + fa)) / 1.5) : Math.round(gross * 0.6));
+    const house = (r.house_rent !== undefined && r.house_rent !== null && Number(r.house_rent) > 0)
+        ? Number(r.house_rent)
+        : Math.round(basic * 0.5);
+
+    const isLive = (mode === 'live_mtd');
+    const accruedGross = isLive ? Number(r.accrued_gross || gross) : gross;
+    const absDed = Number(r.absent_deduction || 0);
+    const netSalary = isLive ? Number(r.earned_net || 0) : Number(r.net_salary || 0);
+    const otHours = Number(r.ot_hours || 0);
+    const otRate = Number(r.ot_rate || (basic > 0 ? ((basic / 208) * 2) : 0));
+    const otAmount = Number(r.ot_amount || 0);
+    const totalPayable = isLive ? Number(r.total_payable || (netSalary + otAmount)) : Math.round(netSalary + otAmount);
+
+    return {
+        emp_id: cid,
+        name: r.name || empObj.name_bn || empObj.name_en || '-',
+        designation: r.designation || empObj.designation_bn || empObj.designation_en || '-',
+        section: r.section || empObj.section_en || empObj.section_bn || '-',
+        grade: r.grade || empObj.grade || '-',
+        joining_date: empObj.joining_date_en || empObj.joining_date_bn || '-',
+        basic: Math.round(basic),
+        house_rent: Math.round(house),
+        medical: Math.round(medical),
+        ta: Math.round(ta),
+        fa: Math.round(fa),
+        gross: Math.round(gross),
+        accrued_gross: Math.round(accruedGross),
+        present_days: r.present_days ?? 0,
+        absent_days: r.absent_days ?? 0,
+        leave_days: r.leave_days ?? 0,
+        holiday_days: r.holiday_days ?? 0,
+        payable_days: r.payable_days ?? 0,
+        absent_deduction: Math.round(absDed),
+        ot_hours: otHours,
+        ot_rate: otRate ? Number(otRate).toFixed(2) : '0.00',
+        ot_amount: Math.round(otAmount),
+        net_salary: Math.round(netSalary),
+        total_payable: Math.round(totalPayable),
+        is_live: isLive
+    };
+}
+
+function _buildSinglePaySlipCardHtml(rec, monthLabel) {
+    const companyEn = document.querySelector('.printFactoryNameEn')?.innerText?.trim() || 'FAIR POLY LTD.';
+    const companyBn = document.querySelector('.printFactoryNameBn')?.innerText?.trim() || 'ফেয়ার পলি লিঃ';
+    const subTag = rec.is_live ? 'চলতি মাসের লাইভ পে স্লিপ (Live MTD)' : 'মাসিক মজুরী স্লিপ (ফরম-৩৮, বিধি-১১১)';
+    const grossRowLabel = rec.is_live ? 'আনুপাতিক গ্রস (আজ পর্যন্ত)' : 'মোট গ্রস বেতন (Gross)';
+    const grossRowVal = rec.is_live ? rec.accrued_gross : rec.gross;
+
+    return `
+        <div class="ps-card">
+            <div class="ps-hdr">
+                <div class="ps-hdr-left">
+                    <div class="ps-co-en">${_psEsc(companyEn)}</div>
+                    <div class="ps-co-bn">${_psEsc(companyBn)} • কান্দি বোলিয়ারপুর, হরিণধরা, হেমায়েতপুর, সাভার, ঢাকা।</div>
+                </div>
+                <div class="ps-hdr-right">
+                    <div class="ps-badge">PAY SLIP / পে স্লিপ</div>
+                    <div class="ps-month">${_psEsc(monthLabel)}</div>
+                </div>
+            </div>
+            <div class="ps-subbar">${subTag}</div>
+
+            <div class="ps-emp-grid">
+                <div><strong>কার্ড নং:</strong> ${_psEsc(rec.emp_id)}</div>
+                <div><strong>নাম:</strong> ${_psEsc(rec.name)}</div>
+                <div><strong>সেকশন:</strong> ${_psEsc(rec.section)}</div>
+                <div><strong>পদবী:</strong> ${_psEsc(rec.designation)}</div>
+                <div><strong>গ্রেড:</strong> ${_psEsc(rec.grade)}</div>
+                <div><strong>যোগদান:</strong> ${_psEsc(rec.joining_date)}</div>
+            </div>
+
+            <div class="ps-att-strip">
+                <span>উপস্থিত (P): <strong>${rec.present_days}</strong></span>
+                <span>অনুপস্থিত (A): <strong style="color:#b91c1c;">${rec.absent_days}</strong></span>
+                <span>ছুটি (L): <strong style="color:#0369a1;">${rec.leave_days}</strong></span>
+                <span>হলিডে (H): <strong>${rec.holiday_days}</strong></span>
+                <span>প্রদেয় দিন: <strong style="color:#15803d;">${rec.payable_days}</strong></span>
+                <span>ওটি: <strong style="color:#b45309;">${rec.ot_hours} ঘ.</strong> (@৳${rec.ot_rate})</span>
+            </div>
+
+            <div class="ps-tables-row">
+                <table class="ps-tbl">
+                    <thead><tr><th colspan="2" style="background:#ecfdf5; color:#065f46;">আয় ও ভাতাসমূহ (Earnings)</th></tr></thead>
+                    <tbody>
+                        <tr><td>মূল মজুরি (Basic)</td><td class="ps-num">৳ ${rec.basic.toLocaleString()}</td></tr>
+                        <tr><td>বাড়ি ভাড়া (House Rent)</td><td class="ps-num">৳ ${rec.house_rent.toLocaleString()}</td></tr>
+                        <tr><td>চিকিৎসা ভাতা (Medical)</td><td class="ps-num">৳ ${rec.medical.toLocaleString()}</td></tr>
+                        <tr><td>খাদ্য ও যাতায়াত (Food + TA)</td><td class="ps-num">৳ ${(rec.fa + rec.ta).toLocaleString()}</td></tr>
+                        <tr style="background:#f8fafc; font-weight:700;"><td>${grossRowLabel}</td><td class="ps-num">৳ ${grossRowVal.toLocaleString()}</td></tr>
+                        <tr><td>ওভারটাইম বিল (OT Amount)</td><td class="ps-num" style="color:#b45309; font-weight:700;">৳ ${rec.ot_amount.toLocaleString()}</td></tr>
+                    </tbody>
+                </table>
+
+                <table class="ps-tbl">
+                    <thead><tr><th colspan="2" style="background:#fef2f2; color:#991b1b;">কর্তনসমূহ (Deductions)</th></tr></thead>
+                    <tbody>
+                        <tr><td>অনুপস্থিতি কর্তন (Absent)</td><td class="ps-num" style="color:#b91c1c;">৳ ${rec.absent_deduction.toLocaleString()}</td></tr>
+                        <tr><td>অগ্রিম / অন্যান্য কর্তন</td><td class="ps-num">৳ ০</td></tr>
+                        <tr style="background:#fef2f2; font-weight:700;"><td>মোট কর্তন (Total Ded.)</td><td class="ps-num" style="color:#b91c1c;">৳ ${rec.absent_deduction.toLocaleString()}</td></tr>
+                        <tr><td>মূল প্রদেয় বেতন (ওটি বাদে)</td><td class="ps-num" style="font-weight:700;">৳ ${rec.net_salary.toLocaleString()}</td></tr>
+                        <tr><td>ওভারটাইম প্রদেয় (OT)</td><td class="ps-num" style="font-weight:700;">৳ ${rec.ot_amount.toLocaleString()}</td></tr>
+                        <tr style="background:#dcfce7; font-weight:800; font-size:11px;">
+                            <td style="color:#14532d;">সর্বমোট নিট প্রদেয় (Net Payable)</td>
+                            <td class="ps-num" style="color:#14532d; font-size:12px;">৳ ${rec.total_payable.toLocaleString()}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="ps-sign-row">
+                <div>কর্মীর স্বাক্ষর / টিপসহি</div>
+                <div>হিসাব বিভাগ (Accounts)</div>
+                <div>কর্তৃপক্ষের স্বাক্ষর (HR &amp; Admin)</div>
+            </div>
+        </div>`;
+}
+
+function _getPaySlipCss(forIframe) {
+    const iframeOnly = forIframe ? `
+        @page { size: A4 portrait; margin: 7mm 8mm; }
+        * { box-sizing: border-box; }
+        body { font-family: 'Segoe UI', 'Nirmala UI', 'Kalpurush', Arial, sans-serif; margin: 0; padding: 0; color: #0f172a; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    ` : '';
+    return `${iframeOnly}
+        .ps-page-pair { page-break-after: always; break-after: page; }
+        .ps-page-pair:last-child { page-break-after: auto; break-after: auto; }
+        .ps-cut-line {
+            border-top: 1.5px dashed #64748b; text-align: center; margin: 9px 0; position: relative; height: 12px;
+        }
+        .ps-cut-line span {
+            background: #ffffff; padding: 0 8px; font-size: 9.5px; color: #64748b; position: relative; top: -8px;
+        }
+        .ps-card {
+            background: #ffffff; border: 1.5px solid #334155; border-radius: 5px; padding: 9px 12px;
+            margin-bottom: 10px; font-family: 'Segoe UI', 'Nirmala UI', 'Kalpurush', Arial, sans-serif;
+            color: #0f172a; break-inside: avoid; page-break-inside: avoid;
+        }
+        .ps-card * { box-sizing: border-box; }
+        .ps-hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #0f172a; padding-bottom: 4px; }
+        .ps-co-en { font-size: 14px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; }
+        .ps-co-bn { font-size: 9.5px; color: #475569; }
+        .ps-hdr-right { text-align: right; }
+        .ps-badge { display: inline-block; background: #0f766e; color: #ffffff; padding: 2px 9px; border-radius: 4px; font-size: 10px; font-weight: 800; }
+        .ps-month { font-size: 10.5px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+        .ps-subbar { font-size: 9.5px; font-weight: 700; color: #1e3a8a; text-align: center; background: #eff6ff; padding: 2px 6px; margin: 4px 0; border-radius: 3px; }
+        .ps-emp-grid { display: grid; grid-template-columns: 0.8fr 1.5fr 1fr; gap: 3px 10px; font-size: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px; margin-bottom: 5px; }
+        .ps-att-strip { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 9.5px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3.5px 8px; margin-bottom: 6px; background: #ffffff; }
+        .ps-tables-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .ps-tbl { width: 100%; border-collapse: collapse; font-size: 9.8px; }
+        .ps-tbl th { border: 1px solid #94a3b8; padding: 3.5px 6px; text-align: center; font-weight: 800; }
+        .ps-tbl td { border: 1px solid #cbd5e1; padding: 3px 6px; }
+        .ps-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .ps-sign-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 22px; }
+        .ps-sign-row div { text-align: center; border-top: 1px solid #334155; padding-top: 3px; font-size: 9.5px; font-weight: 700; color: #1e293b; }
+    `;
+}
+
+function _buildPaySlipDocumentInnerHtml(records, monthLabel) {
+    let html = '';
+    for (let i = 0; i < records.length; i += 2) {
+        const first = _buildSinglePaySlipCardHtml(records[i], monthLabel);
+        const second = (i + 1 < records.length)
+            ? `<div class="ps-cut-line"><span>✂ এখান থেকে কাটুন</span></div>` + _buildSinglePaySlipCardHtml(records[i + 1], monthLabel)
+            : '';
+        html += `<div class="ps-page-pair">${first}${second}</div>`;
+    }
+    return html;
+}
+
+function _showPaySlipModalWithRecords(records, monthLabel, isLive) {
+    _activePaySlipRecords = records;
+    _activePaySlipMonthLabel = monthLabel;
+    _activePaySlipIsLiveMtd = isLive;
+
+    const modal = document.getElementById('paySlipModal');
+    const preview = document.getElementById('paySlipPreviewArea');
+    const cntLbl = document.getElementById('paySlipCountLbl');
+    const titleEl = document.getElementById('paySlipModalTitle');
+    if (!modal || !preview) return;
+
+    if (titleEl) {
+        titleEl.innerText = records.length === 1
+            ? `🧾 পে স্লিপ — #${records[0].emp_id} ${records[0].name} (${monthLabel})`
+            : `🧾 সকল কর্মীর পে স্লিপ — ${monthLabel} (${records.length} জন)`;
+    }
+    if (cntLbl) {
+        const pages = Math.ceil(records.length / 2);
+        cntLbl.innerText = `মোট পে স্লিপ: ${records.length} জন (প্রিন্ট পেজ: ${pages}টি A4 — প্রতি পেজে ২টি)`;
+    }
+    preview.innerHTML = `<style>${_getPaySlipCss(false)}</style>${_buildPaySlipDocumentInnerHtml(records, monthLabel)}`;
+    modal.style.display = 'flex';
+}
+
+function openSinglePaySlip(mode, empId) {
+    const cid = String(empId || '').trim();
+    if (mode === 'live_mtd') {
+        const recs = currentLiveMtdData?.records || [];
+        const found = recs.find(r => String(r.emp_id) === cid);
+        if (!found) { alert('এই কর্মীর লাইভ বেতন ডাটা পাওয়া যায়নি।'); return; }
+        const mLbl = `${currentLiveMtdData?.meta?.month_str || ''} (১–${currentLiveMtdData?.meta?.as_of_day || ''} দিন লাইভ)`;
+        _showPaySlipModalWithRecords([_normalizePaySlipRecord(found, 'live_mtd')], mLbl, true);
+    } else {
+        const recs = currentPayrollRecords || [];
+        const found = recs.find(r => String(r.emp_id) === cid);
+        if (!found) { alert('এই কর্মীর স্যালারি ডাটা পাওয়া যায়নি।'); return; }
+        const mLbl = document.getElementById('salarySheetMonthTitle')?.innerText?.trim() || document.getElementById('payrollMonthSelect')?.value || '';
+        _showPaySlipModalWithRecords([_normalizePaySlipRecord(found, 'saved')], mLbl, false);
+    }
+}
+
+function openBulkPaySlipModal() {
+    if (currentPayrollSubTab === 'live_mtd') {
+        const allRecs = currentLiveMtdData?.records || [];
+        const secVal = (document.getElementById('liveMtdSectionFilter')?.value || '').trim().toLowerCase();
+        const q = (document.getElementById('liveMtdSearchInput')?.value || '').trim().toLowerCase();
+        const filtered = allRecs.filter(r => {
+            if (secVal && String(r.section || '').trim().toLowerCase() !== secVal) return false;
+            if (q && !(String(r.emp_id).toLowerCase().includes(q) || String(r.name || '').toLowerCase().includes(q))) return false;
+            return true;
+        });
+        if (!filtered.length) { alert('প্রিন্ট করার মতো কোনো লাইভ বেতন রেকর্ড নেই।'); return; }
+        const mLbl = `${currentLiveMtdData?.meta?.month_str || ''} (১–${currentLiveMtdData?.meta?.as_of_day || ''} দিন লাইভ)`;
+        _showPaySlipModalWithRecords(filtered.map(r => _normalizePaySlipRecord(r, 'live_mtd')), mLbl, true);
+    } else {
+        const allRecs = currentPayrollRecords || [];
+        const secVal = (document.getElementById('payrollFilterSection')?.value || '').trim().toLowerCase();
+        const q = (document.getElementById('payrollFilterSearch')?.value || '').trim().toLowerCase();
+        const filtered = allRecs.filter(r => {
+            if (secVal && String(r.section || '').trim().toLowerCase() !== secVal) return false;
+            if (q && !(String(r.emp_id).toLowerCase().includes(q) || String(r.name || '').toLowerCase().includes(q))) return false;
+            return true;
+        });
+        if (!filtered.length) { alert('প্রিন্ট করার মতো কোনো স্যালারি রেকর্ড পাওয়া যায়নি।'); return; }
+        const mLbl = document.getElementById('salarySheetMonthTitle')?.innerText?.trim() || document.getElementById('payrollMonthSelect')?.value || '';
+        _showPaySlipModalWithRecords(filtered.map(r => _normalizePaySlipRecord(r, 'saved')), mLbl, false);
+    }
+}
+
+function closePaySlipModal(event) {
+    if (event && event.target && event.target.id !== 'paySlipModal') return;
+    const modal = document.getElementById('paySlipModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function executePaySlipPrint() {
+    if (!_activePaySlipRecords || !_activePaySlipRecords.length) return;
+    let iframe = document.getElementById('paySlipPrintFrame');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'paySlipPrintFrame';
+        iframe.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
+        document.body.appendChild(iframe);
+    }
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="UTF-8"><title>Pay Slip - ${_psEsc(_activePaySlipMonthLabel)}</title><style>${_getPaySlipCss(true)}</style></head><body>${_buildPaySlipDocumentInnerHtml(_activePaySlipRecords, _activePaySlipMonthLabel)}</body></html>`);
+    doc.close();
+    setTimeout(() => {
+        try {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+        } catch (e) {
+            console.error('Pay Slip print error:', e);
+            alert('প্রিন্ট ডায়ালগ খোলা যায়নি।');
         }
     }, 180);
 }
