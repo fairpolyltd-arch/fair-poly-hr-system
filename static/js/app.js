@@ -322,6 +322,46 @@ const GAZETTE_GRADES = {
     }
 };
 
+// Exact Bangladesh Gazette 2026 (Dec 12, 2026) Scale Definitions (Applicable for Dec 2026+ Joiners)
+// Allowances: Medical 1,000 + Conveyance 730 + Food 1,500 = 3,230 Tk
+const GAZETTE_GRADES_2026 = {
+    'ট্রেনি': { gross: 13505, basic: 6850, houseRent: 3425, medical: 1000, food: 1500, conveyance: 730, title_bn: 'শিক্ষানবিশ শ্রমিক', title_en: 'Apprentice / Trainee' },
+    '৪': { gross: 17000, basic: 9180, houseRent: 4590, medical: 1000, food: 1500, conveyance: 730, title_bn: 'সহকারী অপারেটর / হেলপার', title_en: 'Assistant Operator / Helper' },
+    '৩': { gross: 19202, basic: 10648, houseRent: 5324, medical: 1000, food: 1500, conveyance: 730, title_bn: 'জুনিয়র অপারেটর', title_en: 'Junior Operator' },
+    '২': { gross: 20000, basic: 11180, houseRent: 5590, medical: 1000, food: 1500, conveyance: 730, title_bn: 'অপারেটর', title_en: 'Operator' },
+    '১': { gross: 21500, basic: 12180, houseRent: 6090, medical: 1000, food: 1500, conveyance: 730, title_bn: 'সিনিয়র অপারেটর', title_en: 'Senior Operator' },
+    'কর্মচারী-শিক্ষানবিশ': { gross: 13610, basic: 6920, houseRent: 3460, medical: 1000, food: 1500, conveyance: 730, title_bn: 'শিক্ষানবিশ কর্মচারী', title_en: 'Apprentice Staff' },
+    'কর্মচারী-৪': { gross: 17450, basic: 9480, houseRent: 4740, medical: 1000, food: 1500, conveyance: 730, title_bn: 'পিয়ন / দারোয়ান / ক্লিনার', title_en: 'Peon / Cleaner / Guard' },
+    'কর্মচারী-৩': { gross: 21005, basic: 11850, houseRent: 5925, medical: 1000, food: 1500, conveyance: 730, title_bn: 'অফিস সহকারী / সিকিউরিটি গার্ড / ড্রাইভার', title_en: 'Office Assistant / Security Guard / Driver' },
+    'কর্মচারী-২': { gross: 22010, basic: 12520, houseRent: 6260, medical: 1000, food: 1500, conveyance: 730, title_bn: 'হিসাব সহকারী / ক্যাশিয়ার / ড্রাইভার (হেভি)', title_en: 'Accounts Assistant / Cashier / Heavy Driver' },
+    'কর্মচারী-১': { gross: 26300, basic: 15380, houseRent: 7690, medical: 1000, food: 1500, conveyance: 730, title_bn: 'স্টোর কিপার / উচ্চমান সহকারী', title_en: 'Store Keeper / Senior Assistant' }
+};
+
+function isGazette2026JoinDate(joinEnArg, joinBnArg) {
+    const rawEn = (joinEnArg !== undefined) ? joinEnArg : (document.getElementById('joining_date_en')?.value || '');
+    const rawBn = (joinBnArg !== undefined) ? joinBnArg : (document.getElementById('joining_date_bn')?.value || '');
+    const bnMap = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const toEn = (s) => String(s || '').replace(/[০-৯]/g, ch => bnMap[ch] || ch).trim();
+    for (const raw of [toEn(rawEn), toEn(rawBn)]) {
+        if (!raw) continue;
+        // YYYY-MM-DD or YYYY.MM.DD
+        let m = raw.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+        if (m) {
+            const y = parseInt(m[1], 10), mo = parseInt(m[2], 10);
+            if (y > 2026 || (y === 2026 && mo >= 12)) return true;
+            return false;
+        }
+        // DD.MM.YYYY or DD-MM-YYYY
+        m = raw.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})/);
+        if (m) {
+            const y = parseInt(m[3], 10), mo = parseInt(m[2], 10);
+            if (y > 2026 || (y === 2026 && mo >= 12)) return true;
+            return false;
+        }
+    }
+    return false;
+}
+
 function onGradeSelectChange(val) {
     const gradeEl = document.getElementById('grade');
     const grossEl = document.getElementById('gross_salary');
@@ -329,9 +369,10 @@ function onGradeSelectChange(val) {
     const desigEn = document.getElementById('designation_en');
 
     gradeEl.value = val;
+    const activeGrades = isGazette2026JoinDate() ? GAZETTE_GRADES_2026 : GAZETTE_GRADES;
 
-    if (GAZETTE_GRADES[val]) {
-        const item = GAZETTE_GRADES[val];
+    if (activeGrades[val]) {
+        const item = activeGrades[val];
         grossEl.value = item.gross;
         if (!desigBn.value || desigBn.value === 'হেলপার' || desigBn.value === 'সহকারী / হেলপার' || desigBn.value.includes('অপারেটর') || desigBn.value.includes('শিক্ষানবিশ')) {
             desigBn.value = item.title_bn;
@@ -347,27 +388,28 @@ function onGradeSelectChange(val) {
 function calculateSalary() {
     let grossVal = parseFloat(document.getElementById('gross_salary').value) || 0;
     const gradeVal = document.getElementById('grade').value;
-    const pctVal = parseFloat(document.getElementById('increment_pct').value) || 5; // Gazette clause 14: 5% annual increment
+    const pctVal = parseFloat(document.getElementById('increment_pct').value) || 5; // Gazette clause 13/14: 5% annual increment
 
-    // Gazette 2023 standard allowances:
-    // Medical: 750, Food: 1250, Conveyance: 450 => Total: 2450 Tk
-    const medical = 750;
-    const food = 1250;
-    const conveyance = 450;
-    const totalAllowances = 2450;
+    const useG26 = isGazette2026JoinDate();
+    const activeGrades = useG26 ? GAZETTE_GRADES_2026 : GAZETTE_GRADES;
+    // Gazette 2026 (Dec 2026+): Medical 1,000 + Food 1,500 + Conveyance 730 = 3,230 Tk
+    // Gazette 2023 (Pre-Dec 2026): Medical 750 + Food 1,250 + Conveyance 450 = 2,450 Tk
+    const medical = useG26 ? 1000 : 750;
+    const food = useG26 ? 1500 : 1250;
+    const conveyance = useG26 ? 730 : 450;
+    const totalAllowances = medical + food + conveyance;
 
     let basic = 0;
     let houseRent = 0;
     let otRate = '0.00';
 
     // If grade is known in Gazette table, use exact gazette breakdown
-    if (GAZETTE_GRADES[gradeVal] && grossVal === GAZETTE_GRADES[gradeVal].gross) {
-        basic = GAZETTE_GRADES[gradeVal].basic;
-        houseRent = GAZETTE_GRADES[gradeVal].houseRent;
+    if (activeGrades[gradeVal] && grossVal === activeGrades[gradeVal].gross) {
+        basic = activeGrades[gradeVal].basic;
+        houseRent = activeGrades[gradeVal].houseRent;
         otRate = (basic / 104).toFixed(2);
     } else if (grossVal > totalAllowances) {
-        // Gazette Formula: Gross = Basic + House Rent (50% of Basic) + Allowances (2450)
-        // Basic = (Gross - 2450) / 1.5
+        // Gazette Formula: Gross = Basic + House Rent (50% of Basic) + Allowances
         basic = Math.round((grossVal - totalAllowances) / 1.5);
         houseRent = Math.round(basic * 0.5);
 
@@ -382,11 +424,14 @@ function calculateSalary() {
 
     // Minimum Wage compliance warning
     const minWageNotice = document.getElementById('minWageWarning');
-    const isApprentice = (gradeVal === 'ট্রেনি' || gradeVal === 'কর্মচারী-শিক্ষানবিশ' || grossVal === 9875 || grossVal === 9950);
+    const isApprentice = (gradeVal === 'ট্রেনি' || gradeVal === 'কর্মচারী-শিক্ষানবিশ' || grossVal === 9875 || grossVal === 9950 || grossVal === 13505 || grossVal === 13610);
+    const minReq = useG26 ? 17000 : 12500;
     if (minWageNotice) {
-        if (grossVal > 0 && grossVal < 12500 && !isApprentice) {
+        if (grossVal > 0 && grossVal < minReq && !isApprentice) {
             minWageNotice.style.display = 'block';
-            minWageNotice.innerHTML = `⚠️ <strong>আইনগত সতর্কতাঃ</strong> বাংলাদেশ গেজেট ২০২৩ (অতিরিক্ত সংখ্যা) অনুযায়ী নিয়মিত কর্মীর সর্বনিম্ন গ্রস মজুরি <strong>১২,৫০০ টাকা</strong> হওয়া বাধ্যতামূলক। (বর্তমান ইনপুট: ${toBnNum(grossVal)} টাকা)`;
+            minWageNotice.innerHTML = useG26
+                ? `⚠️ <strong>আইনগত সতর্কতাঃ</strong> বাংলাদেশ গেজেট ২০২৬ (ডিসেম্বর ২০২৬) অনুযায়ী নিয়মিত কর্মীর সর্বনিম্ন গ্রস মজুরি <strong>১৭,০০০ টাকা</strong> হওয়া বাধ্যতামূলক। (বর্তমান ইনপুট: ${toBnNum(grossVal)} টাকা)`
+                : `⚠️ <strong>আইনগত সতর্কতাঃ</strong> বাংলাদেশ গেজেট ২০২৩ (অতিরিক্ত সংখ্যা) অনুযায়ী নিয়মিত কর্মীর সর্বনিম্ন গ্রস মজুরি <strong>১২,৫০০ টাকা</strong> হওয়া বাধ্যতামূলক। (বর্তমান ইনপুট: ${toBnNum(grossVal)} টাকা)`;
         } else {
             minWageNotice.style.display = 'none';
         }
@@ -1372,15 +1417,16 @@ function updateAllDocumentsFromForm() {
     const incPct = document.getElementById('increment_pct').value || '9';
     const incEffective = document.getElementById('increment_effective').value || 'সেপ্টেম্বর, ২০২৬';
 
-    // Salary breakdown
-    let medical = 750;
-    let food = 1250;
-    let conveyance = 450;
-    let allowances = 2450;
+    // Salary breakdown (Dec 2026+ joiners use Gazette 2026: 1000 + 1500 + 730 = 3230; pre-Dec 2026 use Gazette 2023)
+    const useG26Doc = isGazette2026JoinDate();
+    let medical = useG26Doc ? 1000 : 750;
+    let food = useG26Doc ? 1500 : 1250;
+    let conveyance = useG26Doc ? 730 : 450;
+    let allowances = medical + food + conveyance;
 
-    const isTrainee = (grade === 'ট্রেনি' || gross === 9875);
+    const isTrainee = (!useG26Doc && (grade === 'ট্রেনি' || gross === 9875));
     if (isTrainee) {
-        medical = 600; food = 900; conveyance = 350; allowances = 1850;
+        medical = 750; food = 1250; conveyance = 450; allowances = 2450;
     }
 
     let basic = 0;
@@ -2148,16 +2194,22 @@ function updateConfirmationLetter() {
     // Salary structure for confirmation letter
     let grade = document.getElementById('grade')?.value || '৪';
     let gross = parseFloat(document.getElementById('gross_salary')?.value) || 12500;
+    const useG26Conf = isGazette2026JoinDate();
 
-    // If employee is currently Trainee (9875), confirmation upgrades to Grade 4 permanent scale (12,500)
-    if (grade === 'ট্রেনি' || gross <= 9875) {
+    // If employee is currently Trainee, confirmation upgrades to Grade 4 permanent scale
+    if (useG26Conf) {
+        if (grade === 'ট্রেনি' || gross <= 13505) {
+            grade = '৪';
+            gross = 17000;
+        }
+    } else if (grade === 'ট্রেনি' || gross <= 9875) {
         grade = '৪';
         gross = 12500;
     }
 
-    const medical = 750;
-    const conveyance = 450;
-    const food = 1250;
+    const medical = useG26Conf ? 1000 : 750;
+    const conveyance = useG26Conf ? 730 : 450;
+    const food = useG26Conf ? 1500 : 1250;
     const allowances = medical + conveyance + food;
     let basic = Math.round((gross - allowances) / 1.5);
     let houseRent = Math.round(basic * 0.5);
@@ -8566,9 +8618,10 @@ function _normalizePaySlipRecord(r, mode) {
     const cid = String(r.emp_id || r.card_no || '').trim();
     const empObj = (allEmployees || []).find(e => String(e.emp_id_en || '').trim() === cid) || {};
     const gross = Number(r.gross || 0);
-    const medical = (r.medical !== undefined && r.medical !== null) ? Number(r.medical) : (gross > 3000 ? 750 : 0);
-    const ta = (r.ta !== undefined && r.ta !== null) ? Number(r.ta) : (gross > 3000 ? 450 : 0);
-    const fa = (r.fa !== undefined && r.fa !== null) ? Number(r.fa) : (gross > 3000 ? 1250 : 0);
+    const useG26Ps = isGazette2026JoinDate(empObj.joining_date_en, empObj.joining_date_bn);
+    const medical = (r.medical !== undefined && r.medical !== null) ? Number(r.medical) : (gross > 3000 ? (useG26Ps ? 1000 : 750) : 0);
+    const ta = (r.ta !== undefined && r.ta !== null) ? Number(r.ta) : (gross > 3000 ? (useG26Ps ? 730 : 450) : 0);
+    const fa = (r.fa !== undefined && r.fa !== null) ? Number(r.fa) : (gross > 3000 ? (useG26Ps ? 1500 : 1250) : 0);
     const basic = (r.basic !== undefined && r.basic !== null && Number(r.basic) > 0)
         ? Number(r.basic)
         : (gross > 3000 ? Math.round((gross - (medical + ta + fa)) / 1.5) : Math.round(gross * 0.6));

@@ -4737,16 +4737,29 @@ def _calc_live_mtd_payroll(year, month, up_to_day=None, formula='bla_prorata',
         join_raw = (row['joining_date_en'] or row['joining_date_bn'] or '').strip()
         join_d = _parse_any_date(join_raw)
 
-        # Salary structure (identical to Fair Poly BLA 2006 & Gazette 2023 rules)
-        medical = 750.0
-        ta = 450.0
-        fa = 1250.0
-        if gross <= 9875.0 or 'trainee' in grade.lower() or 'ট্রেনি' in grade:
-            basic = 4950.0
-            house_rent = 2475.0
+        # Salary structure: Dec 2026+ joiners use Bangladesh Gazette 2026 (Med 1000, TA 730, Food 1500 = 3230);
+        # Pre-Dec 2026 employees remain on Gazette 2023 (Med 750, TA 450, Food 1250 = 2450).
+        is_g2026 = bool(join_d and join_d >= date(2026, 12, 1))
+        if is_g2026:
+            medical = 1000.0
+            ta = 730.0
+            fa = 1500.0
+            if gross <= 13505.0 or 'trainee' in grade.lower() or 'ট্রেনি' in grade:
+                basic = 6850.0
+                house_rent = 3425.0
+            else:
+                basic = round((gross - 3230.0) / 1.5, 2)
+                house_rent = round(basic * 0.5, 2)
         else:
-            basic = round((gross - 2450.0) / 1.5, 2)
-            house_rent = round(basic * 0.5, 2)
+            medical = 750.0
+            ta = 450.0
+            fa = 1250.0
+            if gross <= 9875.0 or 'trainee' in grade.lower() or 'ট্রেনি' in grade:
+                basic = 4950.0
+                house_rent = 2475.0
+            else:
+                basic = round((gross - 2450.0) / 1.5, 2)
+                house_rent = round(basic * 0.5, 2)
 
         is_ho = card in ho_cards or 'office' in sec.lower() or 'manager' in desig.lower() or 'executive' in desig.lower()
         is_exempt = is_exempt_from_ot(sec, desig, card)
